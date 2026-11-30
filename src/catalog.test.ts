@@ -154,7 +154,7 @@ test("reattaches watching after the folder is deleted and recreated", async () =
   updated = Promise.withResolvers<void>()
   await mkdir(folder)
   await Bun.write(path.join(folder, "restored.svg"), svg)
-  while (!catalog.state().images.length) {
+  while (catalog.state().error || !catalog.state().images.length) {
     await updated.promise
     updated = Promise.withResolvers<void>()
   }
