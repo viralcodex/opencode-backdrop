@@ -137,8 +137,12 @@ export function createCatalog(folder: string, changed: () => void) {
     pending = (async () => {
       do {
         dirty = false
-        try { await observe() } catch (error) { watchError = `${folder}: ${String(error)}` }
-        await scan()
+        let missingWatch = false
+        try { await observe() } catch (error) {
+          missingWatch = missing(error)
+          watchError = `${folder}: ${String(error)}`
+        }
+        await scan(missingWatch)
       } while (dirty && !lifetime.signal.aborted)
     })().then(
       () => !lifetime.signal.aborted && !value.error,
@@ -153,13 +157,16 @@ export function createCatalog(folder: string, changed: () => void) {
     return pending
   }
 
-  async function scan() {
+  async function scan(missingWatch: boolean) {
     if (!folder) return
     const errors: string[] = watchError ? [watchError] : []
     let root = folder
     const files = new Set<string>()
     try {
       root = await realpath(folder)
+      // A folder recreated between observe() and scan() may miss its creation
+      // event. Reattach its watcher on another pass instead of keeping ENOENT.
+      if (missingWatch) dirty = true
       for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
         if (!entry.isFile() || !formats[path.extname(entry.name).toLowerCase()]) continue
         const filename = path.join(entry.parentPath, entry.name)

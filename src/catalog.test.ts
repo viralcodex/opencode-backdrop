@@ -1,5 +1,6 @@
 import { afterEach, expect, jest, spyOn, test } from "bun:test"
 import * as fs from "node:fs"
+import * as promises from "node:fs/promises"
 import { mkdir, mkdtemp, realpath, rm, symlink, truncate } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -175,6 +176,22 @@ test("a refresh requested during an active scan includes subsequent filesystem c
   await Bun.write(path.join(directory, "new.svg"), svg)
   await Promise.all([first, catalog.refresh()])
   expect(catalog.state().images.map((image) => image.title)).toEqual(["new"])
+})
+
+test("reattaches watching when a missing folder reappears between observation and scanning", async () => {
+  const directory = await fixture()
+  await Bun.write(path.join(directory, "restored.svg"), svg)
+  const realpath = spyOn(promises, "realpath").mockRejectedValueOnce(
+    Object.assign(new Error("Folder was missing during observation"), { code: "ENOENT" }),
+  )
+  try {
+    const catalog = tracked(directory)
+    expect(await catalog.refresh()).toBe(true)
+    expect(catalog.state().error).toBe("")
+    expect(catalog.state().images.map((image) => image.title)).toEqual(["restored"])
+  } finally {
+    realpath.mockRestore()
+  }
 })
 
 test("missing folders report failures rather than successful empty scans", async () => {

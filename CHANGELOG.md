@@ -10,6 +10,7 @@
 - Include live wallpapers in slideshow order. Video and HTML switch instantly; fades remain available between images.
 - Add compatibility with OpenCode 2.4.x from 2.4.3.
 - Preserve existing uploaded wallpapers, selections, and appearance preferences.
+- Recover folder watching when a deleted folder reappears during a scan.
 
 ## 0.2.0
 
