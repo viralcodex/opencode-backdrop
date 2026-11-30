@@ -114,7 +114,7 @@ export async function videoThumbnailBlob(url: string, signal: AbortSignal) {
   try {
     await new Promise<void>((resolve, reject) => {
       video.onloadeddata = () => resolve()
-      video.onerror = () => reject(new Error("image.decodeError"))
+      video.onerror = () => reject(new Error("image.decodeError", { cause: video.error }))
       lifetime.addEventListener("abort", () => reject(signal.aborted ? signal.reason : new Error("image.decodeError")), { once: true, signal: listeners.signal })
       lifetime.throwIfAborted()
       video.src = url

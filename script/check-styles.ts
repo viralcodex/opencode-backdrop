@@ -66,23 +66,9 @@ async function check() {
   const choices = ['first', 'second'].map(title => ({ id: 'file:' + title, title, version: '1' }))
   choices.push({ id: 'file:html', title: 'Pond', version: '1', kind: 'html' })
   choices.push({ id: 'file:video', title: 'Video', version: '1', kind: 'video' })
-  const canvas = document.createElement('canvas')
-  canvas.width = 32
-  canvas.height = 32
-  const stream = canvas.captureStream(20)
-  const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' })
-  const chunks = []
-  const recording = new Promise(resolve => { recorder.ondataavailable = event => chunks.push(event.data); recorder.onstop = resolve })
-  recorder.start()
-  for (let frame = 0; frame < 6; frame++) {
-    canvas.getContext('2d').fillStyle = frame % 2 ? '#ff0000' : '#0000ff'
-    canvas.getContext('2d').fillRect(0, 0, 32, 32)
-    await delay(50)
-  }
-  recorder.stop()
-  await recording
-  stream.getTracks().forEach(track => track.stop())
-  const videoURL = URL.createObjectURL(new Blob(chunks, { type: 'video/webm' }))
+  // Six 32px VP8 frames, red then blue. Avoid live capture timing in headless Chrome.
+  const videoData = Uint8Array.from(atob('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAALHEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHGTbuMU6uEElTDZ1OsggEiTbuMU6uEHFO7a1OsggKx7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBNgIRMYXZmV0GETGF2ZkSJiECCwAAAAAAAFlSua9euAQAAAAAAAE7XgQFzxYgAAAAAAAAAAZyBACK1nIN1bmSIgQCGhVZfVlA4g4EBI+ODhAX14QDgkLCBILqBIJqBAlWwhFW5gQFV7oEA7AEAAAAAAAACAAASVMNn0HNzzWPAi2PFiAAAAAAAAAABZ8iYRaOHRU5DT0RFUkSHi0xhdmMgbGlidnB4Z8ihRaOIRFVSQVRJT05Eh5MwMDowMDowMC42MDAwMDAwMDAAH0O2dUE054EAo76BAACAEAMAnQEqIAAgAABHCIWFiJmEiAICAnWqA/gD+gIIWS6QcP79bvP/5G/j50b/yOP//Eqe44nj//xGgKOtgQBkANEBAAEQEAAYAB5X9AwAQQ4A/v1u8//kb+PnRv/I4//8Sp7jieP//EaAo62BAMgA0QEAARAQABgAHlf0DABBDgD+/W7z/+Rv4+dG/8jj//xKnuOJ4//8RoCjr4EBLADRAQABEBAAGAAeV/QMAEEOAP7/TRL//Eqe44nj//xKp/9GCV/GCV/GH94Qo6+BAZAA0QEAARAQABgAHlf0DABBDgD+/00S//xKnuOJ4//8Sqf/Rglfxglfxh/eEKOvgQH0ANEBAAEQEAAYAB5X9AwAQQ4A/v9NEv/8Sp7jieP//Eqn/0YJX8YJX8Yf3hAcU7trkbuPs4EAt4r3gQHxggF38IED'), c => c.charCodeAt(0))
+  const videoURL = URL.createObjectURL(new Blob([videoData], { type: 'video/webm' }))
   const thumbnail = await videoThumbnailBlob(videoURL, new AbortController().signal)
   assert(thumbnail.width === 32 && thumbnail.height === 32 && thumbnail.blob.size > 0, 'Video thumbnails must decode into still image frames')
   let cancelled = false
@@ -365,7 +351,7 @@ async function check() {
   assert(!document.querySelector('.opencode-wallpaper-media'), 'Disposing while a read is pending must prevent late media mounts')
   report({ pass: true })
 }
-check().catch(error => report({ pass: false, message: error.message }))
+check().catch(error => report({ pass: false, message: [error.stack ?? error.message, error.cause?.stack ?? error.cause?.message].filter(Boolean).join('\\n') }))
 `
 
 const result = await build({
