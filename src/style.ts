@@ -154,22 +154,40 @@ export const wallpaperSurfaces = `
   }
 `
 
-export const wallpaperCanvasStyle = wallpaperSurfaces + wallpaperLayers(`${wallpaperPanels}, :is(${wallpaperPanels}) [data-wallpaper-backed]`)
+export const wallpaperCanvasStyle = wallpaperSurfaces + wallpaperLayers(`${wallpaperPanels}, :is(${wallpaperPanels}) [data-wallpaper-backed]`) + `
+  .opencode-wallpaper-media {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: -100;
+    border: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    object-fit: var(--wallpaper-fit, cover);
+    filter: var(--wallpaper-filter, none);
+    background: var(--v2-background-bg-base);
+  }
 
-export function wallpaperBackground(settings: WallpaperPreferences, image: string) {
+  [data-wallpaper-media] :is(${wallpaperHeaders}) {
+    background: var(--v2-background-bg-base);
+  }
+`
+
+export function wallpaperBackground(settings: WallpaperPreferences, image: string, media = false) {
   const visible = settings.enabled && !!image
   const { tint, brightness } = wallpaperAppearance(settings)
   return {
-    "--wallpaper-image": visible ? `url(${JSON.stringify(image)})` : "none",
+    "--wallpaper-image": visible && !media ? `url(${JSON.stringify(image)})` : "none",
     "--wallpaper-fit": settings.fit,
     "--wallpaper-tint": visible ? `color-mix(in srgb, var(--v2-background-bg-base) ${tint}%, transparent)` : "transparent",
     "--wallpaper-filter": visible ? `brightness(${brightness}%) contrast(85%) saturate(90%)` : "none",
   }
 }
 
-export function wallpaperVariableStyle(settings: WallpaperPreferences, image: string) {
+export function wallpaperVariableStyle(settings: WallpaperPreferences, image: string, media = false) {
   if (!settings.enabled || !image) return ""
-  const declarations = Object.entries(wallpaperBackground(settings, image))
+  const declarations = Object.entries(wallpaperBackground(settings, image, media))
     .map(([property, value]) => `${property}: ${value};`).join("\n  ")
   return `${wallpaperPanels} {\n  ${declarations}\n}`
 }

@@ -3,7 +3,8 @@ import { open, readdir, realpath, stat } from "node:fs/promises"
 import path from "node:path"
 import { homedir } from "node:os"
 import { Effect, Schema, Semaphore } from "effect"
-import { Catalog, ImageRequest, maxImageBytes } from "./contract"
+import { Catalog, ImageRequest, maxImageBytes, maxVideoBytes } from "./contract"
+import { animatedImage } from "./image"
 
 const formats: Readonly<Record<string, string>> = {
   ".png": "image/png",
@@ -11,8 +12,16 @@ const formats: Readonly<Record<string, string>> = {
   ".jpeg": "image/jpeg",
   ".webp": "image/webp",
   ".svg": "image/svg+xml",
+  ".gif": "image/gif",
+  ".apng": "image/apng",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".html": "text/html",
+  ".htm": "text/html",
 }
 const missing = Schema.is(Schema.Struct({ code: Schema.Literal("ENOENT") }))
+const posterFile = /\.poster\.(?:png|jpe?g|webp)$/i
+const posterExtensions = [".png", ".jpg", ".jpeg", ".webp"]
 
 export function wallpaperFolder(options: unknown) {
   const configured = Schema.decodeUnknownSync(Schema.optional(Schema.Union([
@@ -165,21 +174,38 @@ export function createCatalog(folder: string, changed: () => void) {
       if (lifetime.signal.aborted) return
       try {
         const info = await stat(file)
-        requireSize(info.size)
+        requireSize(info.size, file)
         const version = stamp(info)
         const id = `file:${encodeURIComponent(file)}`
         const title = path.relative(root, file).slice(0, -path.extname(file).length)
         const previous = cache.get(id)
+        const type = formats[path.extname(file).toLowerCase()]
+        const kind = type.startsWith("video/") ? "video" as const : type === "text/html" ? "html" as const : undefined
         const image = previous?.image.version === version && previous.image.title === title
-          ? previous.image : { id, title, version }
+          ? previous.image : { id, title, version, ...(kind ? { kind } : {}), ...(await fileAnimated(file, type) ? { animated: true } : {}) }
         next.set(id, { file, image })
       } catch (error) {
         errors.push(`${path.relative(root, file)}: ${error instanceof Error ? error.message : String(error)}`)
       }
     }
     if (lifetime.signal.aborted) return
+    const posters = new Map<string, Cached>()
+    for (const entry of next.values()) {
+      if (!posterFile.test(entry.file)) continue
+      const stem = entry.file.slice(0, -path.extname(entry.file).length).replace(/\.poster$/i, ".poster")
+      const previous = posters.get(stem)
+      if (previous && posterExtensions.indexOf(path.extname(previous.file).toLowerCase()) <= posterExtensions.indexOf(path.extname(entry.file).toLowerCase())) continue
+      posters.set(stem, entry)
+    }
+    for (const entry of next.values()) {
+      if (!entry.image.kind) continue
+      const stem = entry.file.slice(0, -path.extname(entry.file).length)
+      const poster = posters.get(`${stem}.poster`)?.image
+      if (entry.image.poster?.id === poster?.id && entry.image.poster?.version === poster?.version) continue
+      entry.image = { ...entry.image, poster: poster ? { id: poster.id, version: poster.version } : undefined }
+    }
     cache = next
-    const images = [...cache.values()].map((entry) => entry.image).sort((a, b) => a.id.localeCompare(b.id))
+    const images = [...cache.values()].filter((entry) => !posterFile.test(entry.file)).map((entry) => entry.image).sort((a, b) => a.id.localeCompare(b.id))
     const error = [...new Set(errors)].sort().join("\n")
     if (value.ready && error === value.error && images.length === value.images.length && images.every((image, i) => image === value.images[i])) return
     value = { folder, ready: true, images, error }
@@ -191,6 +217,7 @@ export function createCatalog(folder: string, changed: () => void) {
       async try(signal) {
         const entry = cache.get(request.id)
         if (!entry || entry.image.version !== request.version) throw new Error("The selected wallpaper is missing or has changed.")
+        if (entry.image.kind) throw new Error("Use the wallpaper media URL.")
         const file = await open(entry.file, "r")
         try {
           const info = await file.stat()
@@ -219,6 +246,20 @@ export function createCatalog(folder: string, changed: () => void) {
     state: () => value,
     refresh,
     read,
+    async openMedia(request: typeof ImageRequest.Type) {
+      const entry = cache.get(request.id)
+      if (lifetime.signal.aborted || !entry?.image.kind || entry.image.version !== request.version) throw new Error("The selected wallpaper is missing or has changed.")
+      const file = await open(entry.file, "r")
+      try {
+        const info = await file.stat()
+        requireSize(info.size, entry.file)
+        if (!info.isFile() || stamp(info) !== request.version) throw new Error("The selected wallpaper has changed. Refresh the gallery.")
+        return { file, size: info.size, type: formats[path.extname(entry.file).toLowerCase()] }
+      } catch (error) {
+        await file.close()
+        throw error
+      }
+    },
     dispose() {
       lifetime.abort()
       watcher?.close()
@@ -229,8 +270,22 @@ export function createCatalog(folder: string, changed: () => void) {
   }
 }
 
-function requireSize(size: number) {
-  if (size === 0 || size > maxImageBytes) throw new Error("image.sizeError")
+async function fileAnimated(file: string, type: string) {
+  if (type === "image/gif" || type === "image/apng") return true
+  if (!["image/png", "image/webp", "image/svg+xml"].includes(type) || posterFile.test(file)) return false
+  const handle = await open(file, "r")
+  try {
+    const buffer = Buffer.alloc(64 * 1024)
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
+    return animatedImage(buffer.subarray(0, bytesRead), type)
+  } finally {
+    await handle.close()
+  }
+}
+
+function requireSize(size: number, file = "") {
+  const video = formats[path.extname(file).toLowerCase()]?.startsWith("video/")
+  if (size === 0 || size > (video ? maxVideoBytes : maxImageBytes)) throw new Error(video ? "image.videoSizeError" : "image.sizeError")
 }
 
 function stamp(info: { size: number; mtimeMs: number; ctimeMs: number; dev: number; ino: number }) {

@@ -2,11 +2,35 @@ import { describe, expect, test } from "bun:test"
 import type { Mutable, SelectOptions } from "@opencode/plugin/gui"
 import { Schema } from "effect"
 import { wallpaperCommand } from "./command"
-import { canRemoveWallpaper, changeWallpaper, checkWallpaperDuplicate, removeWallpaper, selectedWallpaper, setWallpaperEnabled, wallpaperCatalog, wallpaperTitle, type WallpaperChoice } from "./model"
+import { canRemoveWallpaper, changeWallpaper, checkWallpaperDuplicate, filterWallpapers, removeWallpaper, sameWallpaper, selectedWallpaper, setWallpaperEnabled, wallpaperCatalog, wallpaperTitle, type WallpaperChoice } from "./model"
+import { animatedImage } from "./image"
 import { Preferences, initial } from "./preferences"
 
 const customImage = "data:image/png;base64,aGVsbG8="
 const customUpload = { id: "custom", name: "Wallpaper", image: customImage }
+
+test("filters static images separately from videos, HTML and animated image uploads", () => {
+  const images = wallpaperCatalog([
+    { id: "static", title: "Static", version: "1" },
+    { id: "video", title: "Video", version: "1", kind: "video" },
+    { id: "html", title: "HTML", version: "1", kind: "html" },
+  ], { images: [{ id: "upload:gif", name: "fish.gif", image: "data:image/gif;base64,R0lGODlh" }] })
+  expect(filterWallpapers(images, "all")).toBe(images)
+  expect(filterWallpapers(images, "static").map((image) => image.id)).toEqual(["static"])
+  expect(filterWallpapers(images, "live").map((image) => image.id)).toEqual(["video", "html", "upload:gif"])
+  const webp = new Uint8Array(21)
+  webp.set(new TextEncoder().encode("VP8X"), 12)
+  expect(animatedImage(webp, "image/webp")).toBe(false)
+  webp[20] = 2
+  expect(animatedImage(webp, "image/webp")).toBe(true)
+  const png = new Uint8Array(28)
+  const view = new DataView(png.buffer)
+  view.setUint32(8, 8)
+  view.setUint32(12, 0x6163544c)
+  view.setUint32(16, 2)
+  expect(animatedImage(png, "image/png")).toBe(true)
+  expect(animatedImage(new TextEncoder().encode('<svg><animate attributeName="x"/></svg>'), "image/svg+xml")).toBe(true)
+})
 
 test("resolves only the selected upload or folder image", () => {
   const settings = { ...initial, enabled: true, preset: "custom", images: [customUpload] }
@@ -15,6 +39,15 @@ test("resolves only the selected upload or folder image", () => {
   expect(selectedWallpaper(settings, images)?.image).toBe(customImage)
   const selected = { ...settings, preset: file.id }
   expect(selectedWallpaper(selected, images)).toBe(file)
+})
+
+test("invalidates cached choices when live metadata or poster versions change", () => {
+  const choice: WallpaperChoice = { id: "file:pond", title: "Pond", version: "1", kind: "html", poster: { id: "file:poster", version: "1" } }
+  expect(sameWallpaper(choice, { ...choice })).toBe(true)
+  expect(sameWallpaper(choice, { ...choice, kind: "video" })).toBe(false)
+  expect(sameWallpaper(choice, { ...choice, animated: true })).toBe(false)
+  expect(sameWallpaper(choice, { ...choice, poster: { ...choice.poster!, version: "2" } })).toBe(false)
+  expect(sameWallpaper(choice, { ...choice, poster: undefined })).toBe(false)
 })
 
 describe("removing wallpapers", () => {

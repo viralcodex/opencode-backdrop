@@ -1,12 +1,23 @@
 import type { Wallpaper } from "./contract"
-import { imageBytes } from "./image"
+import { animatedImage, imageBytes } from "./image"
 import { initial, type UploadedWallpaper, type WallpaperPreferences } from "./preferences"
 
 export type WallpaperChoice = typeof Wallpaper.Type & { readonly image?: string }
 type SavedImages = Pick<WallpaperPreferences, "images">
 
 export function sameWallpaper(left: WallpaperChoice | undefined, right: WallpaperChoice | undefined) {
-  return left?.id === right?.id && left?.version === right?.version && left?.image === right?.image
+  return left?.id === right?.id && left?.version === right?.version && left?.image === right?.image && left?.kind === right?.kind && left?.animated === right?.animated
+    && left?.poster?.id === right?.poster?.id && left?.poster?.version === right?.poster?.version
+}
+
+export type WallpaperFilter = "all" | "static" | "live"
+
+export function isLiveWallpaper(choice: WallpaperChoice) {
+  return !!choice.kind || !!choice.animated
+}
+
+export function filterWallpapers(images: readonly WallpaperChoice[], filter: WallpaperFilter) {
+  return filter === "all" ? images : images.filter((image) => isLiveWallpaper(image) === (filter === "live"))
 }
 
 export function selectedWallpaper(settings: Pick<WallpaperPreferences, "preset">, images: readonly WallpaperChoice[]) {
@@ -24,8 +35,10 @@ export function wallpaperCatalog(images: readonly (typeof Wallpaper.Type)[] = []
     ...uploadedWallpapers(settings).map((upload) => {
       const title = wallpaperName(upload.name)
       const cached = saved.get(upload.id)
-      return cached?.image === upload.image && cached.title === title
-        ? cached : { id: upload.id, title, version: "custom", image: upload.image }
+      if (cached?.image === upload.image && cached.title === title) return cached
+      const type = upload.image.slice(5, upload.image.indexOf(";"))
+      const header = Uint8Array.from(atob(imageBytes(upload.image).slice(0, 87380)), (character) => character.charCodeAt(0))
+      return { id: upload.id, title, version: "custom", image: upload.image, ...(animatedImage(header, type) ? { animated: true } : {}) }
     }),
   ]
 }
@@ -82,5 +95,5 @@ function filenameKey(name: string) {
 
 function wallpaperName(name: string) {
   const filename = (name.split(/[\\/]/).at(-1) ?? name).trim()
-  return filename.replace(/\.(?:png|jpe?g|webp|svg)$/i, "") || filename
+  return filename.replace(/\.(?:png|jpe?g|webp|svg|gif|apng|mp4|webm|html?)$/i, "") || filename
 }

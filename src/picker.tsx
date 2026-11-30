@@ -1,9 +1,11 @@
 import { batch, createMemo, createSignal, createUniqueId, For, onMount, Show, type Accessor } from "solid-js"
 import { usePlugin, type SelectOptions } from "@opencode/plugin/gui"
+import { WallpaperLiveIcon } from "./live-icon"
 
 export function WallpaperPicker(props: {
   options: SelectOptions<string>
   enabled: Accessor<boolean>
+  isLive: (choice: string) => boolean
   onToggle: (enabled: boolean) => void
   onSelect: (choice: string) => void
 }) {
@@ -77,10 +79,15 @@ export function WallpaperPicker(props: {
           class="opencode-wallpaper-picker-choice"
           tabIndex={-1}
           aria-selected={active() === index()}
+          aria-label={option.title}
+          aria-description={props.isLive(option.value) ? ctx.t("image.live") : undefined}
           onPointerMove={() => setActive(index())}
           onFocus={() => setActive(index())}
           onClick={() => props.onSelect(option.value)}
-        ><span dir="auto">{option.title}</span></button>}</For>
+        ><span class="opencode-wallpaper-caption">
+          <span dir="auto">{option.title}</span>
+          <Show when={props.isLive(option.value)}><WallpaperLiveIcon label={ctx.t("image.live")} /></Show>
+        </span></button>}</For>
         <Show when={!rows().length}><div role="status" class="opencode-wallpaper-picker-empty">{ctx.t("palette.empty")}</div></Show>
       </div>
     </div>

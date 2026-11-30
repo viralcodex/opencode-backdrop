@@ -66,6 +66,13 @@
   gap: 8px;
 }
 
+.opencode-wallpaper-gallery-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .opencode-wallpaper-gallery button {
   padding: 4px;
   border-radius: 6px;
@@ -136,12 +143,47 @@
   overflow: hidden;
 }
 
-.opencode-wallpaper-gallery span,
+.opencode-wallpaper-thumbnail {
+  position: relative;
+  border-radius: 3px;
+  font-size: 12px;
+}
+
+.opencode-wallpaper-gallery .opencode-wallpaper-preview-media {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: inherit;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.opencode-wallpaper-gallery .opencode-wallpaper-caption,
 .opencode-wallpaper-gallery .opencode-wallpaper-add::after {
-  display: block;
   padding: 5px 2px 1px;
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+
+.opencode-wallpaper-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.opencode-wallpaper-live-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--v2-icon-icon-muted);
+}
+
+.opencode-wallpaper-gallery-empty {
+  color: var(--v2-text-text-muted);
+  font-size: 12px;
 }
 
 .opencode-wallpaper-folder {
@@ -165,6 +207,7 @@
 }
 
 .opencode-wallpaper-gallery .opencode-wallpaper-add::after {
+  display: block;
   content: "\00a0";
 }
 

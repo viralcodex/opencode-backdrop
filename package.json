@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
   "name": "opencode-backdrop",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Use your own local wallpapers in OpenCode Desktop",
   "type": "module",
   "license": "MIT",
@@ -24,11 +24,12 @@
     "index.ts",
     "dist/gui-experimental.cjs",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {
     "build:gui": "bun --bun vite build",
-    "check": "bun run typecheck && bun run build:gui && bun run test && bun run test:node && bun run check:package",
+    "check": "bun run typecheck && bun run build:gui && bun run test && bun run test:node && bun run test:styles && bun run check:package",
     "check:package": "bun script/check-package.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun test --conditions=browser src",
@@ -37,7 +38,7 @@
     "test:storage": "bun script/check-preferences.ts"
   },
   "peerDependencies": {
-    "@opencode/plugin": "~2.2.6 || ~2.3.2 || ^0.0.0-dev",
+    "@opencode/plugin": "~2.2.6 || ~2.3.2 || ~2.4.3 || ^0.0.0-dev",
     "effect": "^4.1.0",
     "solid-js": "^1.9.17"
   },
