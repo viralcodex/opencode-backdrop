@@ -124,7 +124,7 @@ export function WallpaperSettings(props: {
                 </div>
               }
             >
-              <ctx.ui.Button busy={!!folderRequest()} disabled={!!folderRequest()} onClick={() => void chooseFolder()}>
+              <ctx.ui.Button busy={!!folderRequest()} disabled={!!folderRequest()} onClick={() => { void chooseFolder() }}>
                 {ctx.t("folders.choose")}
               </ctx.ui.Button>
             </ctx.ui.SettingsRow>

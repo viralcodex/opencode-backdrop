@@ -68,6 +68,8 @@ The folder chosen in Settings takes precedence over this option.
 
 ## Development
 
+Use Bun 1.4.4, as pinned in `package.json`, so the generated bundle matches CI.
+
 ```sh
 bun run check
 bun run test:storage /path/to/opencode
