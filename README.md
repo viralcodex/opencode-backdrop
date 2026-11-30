@@ -1,7 +1,10 @@
 # OpenCode Backdrop
 
-<p>Use your own wallpapers in OpenCode Desktop. Supports OpenCode 2.2.x from 2.2.6, 2.3.x from 2.3.2, and 2.4.x from 2.4.3 through the GUI plugin API.</p>
-<img alt="image" src="https://github.com/user-attachments/assets/8d1626f2-7048-496c-8aa9-7745f19e1531" />
+<p>Use your own wallpapers in OpenCode Desktop.</p>
+
+<img alt="Wallpaper preview" src="https://github.com/user-attachments/assets/8d1626f2-7048-496c-8aa9-7745f19e1531" />
+
+https://github.com/user-attachments/assets/72617017-5f4d-4153-94dd-635d6eaea54d
 
 ## Install
 
