@@ -1,12 +1,11 @@
-import { wallpaperAppearance, type WallpaperPreferences } from "./preferences"
+import type { WallpaperPreferences } from "./preferences"
 
 export function createWallpaperStyles(settings: string, canvas: string) {
-  const settingsStyle = document.createElement("style")
-  const canvasStyle = document.createElement("style")
-  const imageStyle = document.createElement("style")
-  settingsStyle.dataset.wallpaperStyle = "settings"
-  canvasStyle.dataset.wallpaperStyle = "canvas"
-  imageStyle.dataset.wallpaperStyle = "image"
+  const [settingsStyle, canvasStyle, imageStyle] = ["settings", "canvas", "image"].map((kind) => {
+    const style = document.createElement("style")
+    style.dataset.wallpaperStyle = kind
+    return style
+  })
   settingsStyle.textContent = settings
   canvasStyle.textContent = canvas
   canvasStyle.disabled = true
@@ -17,9 +16,7 @@ export function createWallpaperStyles(settings: string, canvas: string) {
       canvasStyle.disabled = !variables
     },
     dispose() {
-      settingsStyle.remove()
-      canvasStyle.remove()
-      imageStyle.remove()
+      for (const style of [settingsStyle, canvasStyle, imageStyle]) style.remove()
     },
   }
 }
@@ -107,7 +104,10 @@ export const wallpaperSurfaces = `
 
   :is([data-slot="home-panel"], [data-component="new-session"]) :is(.text-v2-text-text-muted, .text-v2-text-text-faint),
   [data-component="new-session"] [data-slot="new-session-location-path"],
-  [data-slot="session-chat-panel"] [data-slot="session-timeline-scroll"] :is(.text-v2-text-text-muted, .text-v2-text-text-faint, [data-slot="basic-tool-tool-subtitle"]:not(.webfetch-link), [data-slot="basic-tool-tool-arg"], [data-slot="context-tool-group-usage"], [data-slot="context-tool-group-matches"], [data-slot="execute-tool-call-args"], [data-slot="text-part-meta"], [data-component="reasoning-part"] [data-component="markdown"]) {
+  [data-slot="session-chat-panel"] [data-slot="session-timeline-scroll"] :is(.text-v2-text-text-muted, .text-v2-text-text-faint, [data-slot="basic-tool-tool-subtitle"]:not(.webfetch-link), [data-slot="basic-tool-tool-arg"], [data-slot="context-tool-group-usage"], [data-slot="context-tool-group-matches"], [data-slot="execute-tool-call-args"], [data-slot="text-part-meta"], [data-component="reasoning-part"] [data-component="markdown"]),
+  :is([data-slot="home-panel"], [data-component="new-session"]) :is(.text-v2-icon-icon-muted, .text-v2-icon-icon-faint),
+  [data-slot="home-panel"] button.text-v2-text-text-faint > [data-slot="icon-svg"],
+  [data-slot="home-panel"] [data-component="home-session-search"] input::placeholder {
     color: var(--wallpaper-secondary);
   }
 
@@ -115,15 +115,6 @@ export const wallpaperSurfaces = `
   [data-component="new-session"] [data-slot="new-session-composer"],
   [data-slot="session-chat-panel"] [data-slot="session-timeline-scroll"] {
     text-shadow: var(--wallpaper-text-shadow);
-  }
-
-  :is([data-slot="home-panel"], [data-component="new-session"]) :is(.text-v2-icon-icon-muted, .text-v2-icon-icon-faint),
-  [data-slot="home-panel"] button.text-v2-text-text-faint > [data-slot="icon-svg"] {
-    color: var(--wallpaper-secondary);
-  }
-
-  [data-slot="home-panel"] [data-component="home-session-search"] input::placeholder {
-    color: var(--wallpaper-secondary);
   }
 
   [data-slot="home-panel"] button:is(:hover, :focus-visible, [data-selected]) {
@@ -176,7 +167,7 @@ export const wallpaperCanvasStyle = wallpaperSurfaces + wallpaperLayers(`${wallp
 
 export function wallpaperBackground(settings: WallpaperPreferences, image: string, media = false) {
   const visible = settings.enabled && !!image
-  const { tint, brightness } = wallpaperAppearance(settings)
+  const { tint, brightness } = settings
   return {
     "--wallpaper-image": visible && !media ? `url(${JSON.stringify(image)})` : "none",
     "--wallpaper-fit": settings.fit,

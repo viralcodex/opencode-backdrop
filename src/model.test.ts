@@ -8,6 +8,7 @@ import { Preferences, initial } from "./preferences"
 
 const customImage = "data:image/png;base64,aGVsbG8="
 const customUpload = { id: "custom", name: "Wallpaper", image: customImage }
+const file = { id: "file:example.png", title: "example", version: "1" }
 
 test("filters static images separately from videos, HTML and animated image uploads", () => {
   const images = wallpaperCatalog([
@@ -32,15 +33,6 @@ test("filters static images separately from videos, HTML and animated image uplo
   expect(animatedImage(new TextEncoder().encode('<svg><animate attributeName="x"/></svg>'), "image/svg+xml")).toBe(true)
 })
 
-test("resolves only the selected upload or folder image", () => {
-  const settings = { ...initial, enabled: true, preset: "custom", images: [customUpload] }
-  const file = { id: "file:example.png", title: "example", version: "1" }
-  const images = wallpaperCatalog([file], settings)
-  expect(selectedWallpaper(settings, images)?.image).toBe(customImage)
-  const selected = { ...settings, preset: file.id }
-  expect(selectedWallpaper(selected, images)).toBe(file)
-})
-
 test("invalidates cached choices when live metadata or poster versions change", () => {
   const choice: WallpaperChoice = { id: "file:pond", title: "Pond", version: "1", kind: "html", poster: { id: "file:poster", version: "1" } }
   expect(sameWallpaper(choice, { ...choice })).toBe(true)
@@ -51,8 +43,6 @@ test("invalidates cached choices when live metadata or poster versions change", 
 })
 
 describe("removing wallpapers", () => {
-  const file = { id: "file:example.png", title: "example", version: "1" }
-
   test("refuses to remove a folder image whether selected or not", () => {
     const choices = wallpaperCatalog([file], { images: [customUpload] })
     for (const selected of [file.id, "custom"]) {
@@ -71,31 +61,22 @@ describe("removing wallpapers", () => {
     expect(saved).toEqual({ ...initial, enabled: true, preset: file.id, tint: 63, fit: "contain" })
     const world = picker(undefined, { preferences: saved, images: () => wallpaperCatalog([{ ...file, version: "2" }], saved, choices) })
     await world.command.run()
-    expect(world.requests[0]?.options.some((option) => option.value === "custom")).toBe(false)
-    expect(world.requests[0]?.options.some((option) => option.value === file.id)).toBe(true)
+    expect(world.requests[0]?.options.map((option) => option.value)).toEqual([file.id])
   })
 
-  test("removing the active uploaded image selects the first remaining wallpaper and allows another upload", () => {
-    const settings = { ...initial, enabled: true, preset: "custom", images: [{ ...customUpload, name: "saved.png" }], tint: 63, fit: "contain" as const }
-    const choices = wallpaperCatalog([file], settings)
+  test.each([
+    [true, [file], file.id, true],
+    [false, [file], file.id, false],
+    [true, [], "", false],
+  ] as const)("removing the active upload with enabled=%s and files=%j preserves appearance and chooses %s", (enabled, files, preset, shown) => {
+    const settings = { ...initial, enabled, preset: "custom", images: [{ ...customUpload, name: "saved.png" }], tint: 63, fit: "contain" as const }
+    const choices = wallpaperCatalog(files, settings)
     removeWallpaper(settings, choices.at(-1)!, choices)
+    const expected = { ...initial, images: [], enabled: shown, preset, tint: 63, fit: "contain" as const }
+    expect(settings).toEqual(expected)
     const saved = Schema.decodeUnknownSync(Preferences)(JSON.parse(JSON.stringify(settings)))
-    expect(saved).toEqual({ ...initial, enabled: true, preset: file.id, tint: 63, fit: "contain" })
-    expect(() => checkWallpaperDuplicate({ name: "saved.png", image: customImage }, saved, wallpaperCatalog([file]))).not.toThrow()
-  })
-
-  test("turns off the background if the uploaded image is the only provided choice", () => {
-    const settings = { ...initial, enabled: true, preset: "custom", images: [customUpload] }
-    const choices = wallpaperCatalog([], settings).filter(canRemoveWallpaper)
-    removeWallpaper(settings, choices[0], choices)
-    expect(settings).toEqual({ ...initial, enabled: false, images: [] })
-  })
-
-  test("removing the saved selection while wallpaper is off keeps it off", () => {
-    const settings = { ...initial, enabled: false, preset: "custom", images: [customUpload] }
-    const choices = wallpaperCatalog([file], settings)
-    removeWallpaper(settings, choices.at(-1)!, choices)
-    expect(settings).toEqual({ ...initial, enabled: false, preset: file.id, images: [] })
+    expect(saved).toEqual(expected)
+    expect(() => checkWallpaperDuplicate({ name: "saved.png", image: customImage }, saved, wallpaperCatalog(files))).not.toThrow()
   })
 })
 
@@ -116,18 +97,11 @@ describe("custom uploads", () => {
     expect(settings.images).toEqual([customUpload])
   })
 
-  test("checks duplicates across every upload and treats extensions as display-name differences only", () => {
-    const settings = { ...initial, images: [
-      { id: "upload:first", name: "first.png", image: customImage },
-      { id: "upload:second", name: "second.webp", image: "data:image/webp;base64,YmV0YQ==" },
-    ] }
-    expect(() => checkWallpaperDuplicate({ name: "FIRST.jpg" }, settings, wallpaperCatalog([], settings))).toThrow("image.duplicateName")
-    expect(() => checkWallpaperDuplicate({ name: "renamed.png", image: "data:image/png;base64,YmV0YQ==" }, settings, [])).toThrow("image.duplicateImage")
-  })
-
-  test("shows the saved filename in the gallery and picker across refreshes", async () => {
-    const settings = { ...initial, images: [{ ...customUpload, name: "My wallpaper.png" }] }
-    const choices = wallpaperCatalog([], settings)
+  test("resolves the selected upload or file and preserves saved filenames across gallery and picker refreshes", async () => {
+    const settings = { ...initial, preset: "custom", images: [{ ...customUpload, name: "My wallpaper.png" }] }
+    const choices = wallpaperCatalog([file], settings)
+    expect(selectedWallpaper(settings, choices)?.image).toBe(customImage)
+    expect(selectedWallpaper({ ...settings, preset: file.id }, choices)).toBe(file)
     expect(wallpaperTitle(choices.at(-1)!, (key) => key)).toBe("My wallpaper")
     expect(wallpaperCatalog([], settings, choices).at(-1)).toBe(choices.at(-1))
     const world = picker(undefined, { preferences: settings })
@@ -135,24 +109,19 @@ describe("custom uploads", () => {
     expect(world.requests[0]?.options.find((option) => option.value === "custom")?.title).toBe("My wallpaper")
   })
 
-  test.each([
-    ["saved.png", "saved.png"],
-    [" SAVED.PNG ", "saved.png"],
-    ["Café.png", "Cafe\u0301.PNG"],
-  ])("rejects filename %s matching saved filename %s", (name, imageName) => {
-    expect(() => checkWallpaperDuplicate({ name }, { images: [{ ...customUpload, name: imageName }] }, [])).toThrow("image.duplicateName")
-  })
-
-  test("rejects matching folder filenames across nested and Windows paths", () => {
-    const images = ["/images/nested/example.PNG", "C:\\images\\nested\\example.PNG"].map((file) => ({ id: `file:${encodeURIComponent(file)}`, title: "nested/example", version: "1" }))
-    for (const image of images) {
-      expect(() => checkWallpaperDuplicate({ name: "example.png" }, initial, [image])).toThrow("image.duplicateName")
+  test("checks all upload and folder names after normalization and rejects repeated bytes regardless of MIME label", () => {
+    const settings = { images: [
+      { ...customUpload, name: "first.png" },
+      { id: "upload:second", name: "saved.png", image: "data:image/webp;base64,YmV0YQ==" },
+      { id: "upload:cafe", name: "Cafe\u0301.PNG", image: customImage },
+    ] }
+    for (const name of ["FIRST.jpg", "saved.png", " SAVED.PNG ", "Café.png"]) {
+      expect(() => checkWallpaperDuplicate({ name }, settings, [])).toThrow("image.duplicateName")
     }
-  })
-
-  test("rejects repeated uploaded-image bytes with a new name or MIME label", () => {
-    const settings = { ...initial, images: [customUpload] }
-    for (const source of [customImage, customImage.replace("image/png", "image/jpeg")]) {
+    for (const file of ["/images/nested/example.PNG", "C:\\images\\nested\\example.PNG"]) {
+      expect(() => checkWallpaperDuplicate({ name: "example.png" }, initial, [{ id: `file:${encodeURIComponent(file)}`, title: "nested/example", version: "1" }])).toThrow("image.duplicateName")
+    }
+    for (const source of [customImage, customImage.replace("image/png", "image/jpeg"), "data:image/png;base64,YmV0YQ=="]) {
       expect(() => checkWallpaperDuplicate({ name: "renamed.png", image: source }, settings, [])).toThrow("image.duplicateImage")
     }
     expect(() => checkWallpaperDuplicate({ name: "different.png", image: "data:image/png;base64,b3RoZXI=" }, settings, [])).not.toThrow()
@@ -160,30 +129,18 @@ describe("custom uploads", () => {
 })
 
 describe("wallpaper slash picker", () => {
-  test("offers current choices without an empty custom image and leaves preferences unchanged on cancel", async () => {
-    const world = picker(undefined)
+  test.each([undefined, "settings", file.id, "custom"])("picker choice %s preserves saved appearance and opens settings only when requested", async (choice) => {
+    const selecting = choice === file.id || choice === "custom"
+    const uploads = selecting ? [customUpload] : []
+    const world = picker(choice, {
+      preferences: { enabled: false, preset: selecting ? file.id : "", images: uploads },
+      images: () => wallpaperCatalog(selecting ? [file] : [], { images: uploads }),
+    })
     await world.command.run()
     expect(world.requests[0]?.current).toBe("off")
-    expect(world.requests[0]?.options).toEqual([])
-    expect(world.value).toEqual(world.before)
-  })
-
-  test.each([
-    ["file:example.png", false, "file:example.png", true],
-    ["custom", false, "custom", true],
-  ] as const)("choosing %s preserves the saved images, fit and tint", async (choice, enabled, preset, shown) => {
-    const world = picker(choice, { preferences: { enabled, preset: "file:example.png", images: [customUpload] }, images: () => wallpaperCatalog([{ id: "file:example.png", title: "example", version: "1" }], { images: [customUpload] }) })
-    await world.command.run()
-    expect(world.requests[0]?.current).toBe(enabled ? "file:example.png" : "off")
-    expect(world.value).toEqual({ ...world.before, enabled: shown, preset })
-    expect(world.pages).toEqual([])
-  })
-
-  test("opens full settings only when requested, without changing the wallpaper", async () => {
-    const world = picker("settings")
-    await world.command.run()
-    expect(world.pages).toEqual(["wallpaper"])
-    expect(world.value).toEqual(world.before)
+    expect(world.requests[0]?.options.map((option) => option.value)).toEqual(selecting ? [file.id, "custom"] : [])
+    expect(world.value).toEqual(selecting ? { ...world.before, enabled: true, preset: choice } : world.before)
+    expect(world.pages).toEqual(choice === "settings" ? ["wallpaper"] : [])
   })
 
   test("refreshes the live catalog before opening and selects a newly discovered file", async () => {
@@ -192,7 +149,7 @@ describe("wallpaper slash picker", () => {
       preferences: { enabled: false },
       images: () => wallpaperCatalog(images),
       refresh: async () => {
-        images.push({ id: "file:example.png", title: "example", version: "new" })
+        images.push({ ...file, version: "new" })
         return true
       },
     })

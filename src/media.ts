@@ -20,7 +20,7 @@ export function createWallpaperMedia(selected: Accessor<WallpaperChoice | undefi
       controller.signal.throwIfAborted()
       release = mountWallpaperMedia(url, choice.kind!, (error) => {
         if (!controller.signal.aborted) setState({ loading: false, error, url: error ? "" : url })
-      })
+      }, controller.signal)
       setState({ url })
     }).catch((error) => {
       if (!controller.signal.aborted) setState({ loading: false, error: error instanceof Error ? error.message : String(error) })
@@ -29,7 +29,7 @@ export function createWallpaperMedia(selected: Accessor<WallpaperChoice | undefi
   return state
 }
 
-function mountWallpaperMedia(url: string, kind: "video" | "html", loaded: (error: string) => void) {
+function mountWallpaperMedia(url: string, kind: "video" | "html", loaded: (error: string) => void, signal: AbortSignal) {
   const element = wallpaperMediaElement(url, kind, loaded)
   element.className = "opencode-wallpaper-media"
   let frame = 0
@@ -50,16 +50,29 @@ function mountWallpaperMedia(url: string, kind: "video" | "html", loaded: (error
     }
   }
   const schedule = () => { if (!frame) frame = requestAnimationFrame(attach) }
+  let interrupted = document.hidden
+  const interrupt = () => { interrupted = true }
+  const resume = () => {
+    if (document.hidden) return
+    if (interrupted && element.isConnected) {
+      if (element instanceof HTMLVideoElement) void element.play().catch(() => {})
+      else element.src = url
+    }
+    interrupted = false
+    schedule()
+  }
+  window.addEventListener("blur", interrupt, { signal })
+  window.addEventListener("focus", resume, { signal })
+  document.addEventListener("visibilitychange", () => document.hidden ? interrupt() : resume(), { signal })
   const observer = new MutationObserver(schedule)
   observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden", "data-active"] })
   const resized = new ResizeObserver(schedule)
   resized.observe(document.body)
-  window.addEventListener("resize", schedule)
+  window.addEventListener("resize", schedule, { signal })
   attach()
   return () => {
     observer.disconnect()
     resized.disconnect()
-    window.removeEventListener("resize", schedule)
     cancelAnimationFrame(frame)
     element.parentElement?.removeAttribute("data-wallpaper-media")
     element.remove()
@@ -101,7 +114,7 @@ export async function videoThumbnailBlob(url: string, signal: AbortSignal) {
   try {
     await new Promise<void>((resolve, reject) => {
       video.onloadeddata = () => resolve()
-      video.onerror = () => reject(new Error("image.decodeError"))
+      video.onerror = () => reject(new Error("image.decodeError", { cause: video.error }))
       lifetime.addEventListener("abort", () => reject(signal.aborted ? signal.reason : new Error("image.decodeError")), { once: true, signal: listeners.signal })
       lifetime.throwIfAborted()
       video.src = url

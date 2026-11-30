@@ -1,9 +1,8 @@
 import { createSignal, onCleanup, onMount, Show } from "solid-js"
 import { imageError } from "./image"
 import type { WallpaperChoice } from "./model"
-import { createWallpaperThumbnail } from "./render"
+import { createWallpaperThumbnail, type WallpaperReader } from "./render"
 import type { ThumbnailCache } from "./thumbnail-cache"
-import type { WallpaperReader } from "./render"
 import { WallpaperPreview } from "./preview"
 
 export function WallpaperThumbnail(props: { choice: WallpaperChoice; cache: ThumbnailCache; t: (key: string) => string; preview?: boolean; read?: WallpaperReader }) {

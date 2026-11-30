@@ -1,4 +1,4 @@
-import { createEffect, createSignal, on, onCleanup, Show } from "solid-js"
+import { createEffect, createSignal, on, onCleanup } from "solid-js"
 import { wallpaperBlob } from "./image"
 import { wallpaperMediaElement } from "./media"
 import type { WallpaperChoice } from "./model"
@@ -33,5 +33,5 @@ export function WallpaperPreview(props: { choice: WallpaperChoice; read: Wallpap
       setElement(preview)
     }).catch(() => {})
   }))
-  return <Show when={element()}>{(element) => element()}</Show>
+  return <>{element()}</>
 }

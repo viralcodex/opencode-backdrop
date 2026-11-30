@@ -3,7 +3,7 @@ import { open, readdir, realpath, stat } from "node:fs/promises"
 import path from "node:path"
 import { homedir } from "node:os"
 import { Effect, Schema, Semaphore } from "effect"
-import { Catalog, ImageRequest, maxImageBytes, maxVideoBytes } from "./contract"
+import { Catalog, ImageRequest, maxImageBytes, maxVideoBytes, type Wallpaper } from "./contract"
 import { animatedImage } from "./image"
 
 const formats: Readonly<Record<string, string>> = {
@@ -41,7 +41,7 @@ export function wallpaperFolderLabel(folder: string, home = homedir()) {
   return relative ? `~${path.sep}${relative}` : "~"
 }
 
-type Cached = { file: string; image: (typeof Catalog.spec.state.Type.images)[number] }
+type Cached = { file: string; image: typeof Wallpaper.Type }
 
 export function createCatalog(folder: string, changed: () => void) {
   const lifetime = new AbortController()
@@ -54,11 +54,6 @@ export function createCatalog(folder: string, changed: () => void) {
   let resolvedFolder: string | undefined
   const parents = new Map<string, { directory: string; watcher: FSWatcher }>()
   let watchError = ""
-
-  function invalidate() {
-    dirty = true
-    void refresh()
-  }
 
   async function observe() {
     if (!folder) return
@@ -77,28 +72,27 @@ export function createCatalog(folder: string, changed: () => void) {
       parents.delete(target)
     }
     for (const target of targets) {
-      let parent = path.dirname(target)
+      let directory = path.dirname(target)
       while (true) {
         try {
-          await stat(parent)
+          await stat(directory)
           break
         } catch (error) {
-          if (!missing(error) || parent === path.dirname(parent)) throw error
-          parent = path.dirname(parent)
+          if (!missing(error) || directory === path.dirname(directory)) throw error
+          directory = path.dirname(directory)
         }
       }
       if (lifetime.signal.aborted) return
       const previous = parents.get(target)
-      if (previous?.directory === parent) continue
+      if (previous?.directory === directory) continue
       previous?.watcher.close()
-      const directory = parent
       const monitor = watch(directory, { signal: lifetime.signal }, (_event, filename) => {
         const file = filename === null ? target : path.resolve(directory, filename)
         const relative = path.relative(file, target)
-        if (!relative || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))) {
+        if (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
           watcher?.close()
           watcher = undefined
-          invalidate()
+          void refresh()
         }
       })
       parents.set(target, { directory, watcher: monitor })
@@ -111,7 +105,7 @@ export function createCatalog(folder: string, changed: () => void) {
     if (failure) throw failure
     if (lifetime.signal.aborted) return
     if (!watcher && root) {
-      const monitor = watch(root, { recursive: true, signal: lifetime.signal }, invalidate)
+      const monitor = watch(root, { recursive: true, signal: lifetime.signal }, refresh)
       watcher = monitor
       monitor.on("error", (error) => {
         monitor.close()
@@ -135,25 +129,25 @@ export function createCatalog(folder: string, changed: () => void) {
     dirty = true
     if (pending) return pending
     pending = (async () => {
-      do {
-        dirty = false
-        let missingWatch = false
-        try { await observe() } catch (error) {
-          missingWatch = missing(error)
-          watchError = `${folder}: ${String(error)}`
-        }
-        await scan(missingWatch)
-      } while (dirty && !lifetime.signal.aborted)
-    })().then(
-      () => !lifetime.signal.aborted && !value.error,
-      (error) => {
+      try {
+        do {
+          dirty = false
+          let missingWatch = false
+          try { await observe() } catch (error) {
+            missingWatch = missing(error)
+            watchError = `${folder}: ${String(error)}`
+          }
+          await scan(missingWatch)
+        } while (dirty && !lifetime.signal.aborted)
+        return !lifetime.signal.aborted && !value.error
+      } catch (error) {
         if (!lifetime.signal.aborted) {
           value = { ...value, ready: true, error: String(error) }
           changed()
         }
         return false
-      },
-    ).finally(() => { pending = undefined })
+      } finally { pending = undefined }
+    })()
     return pending
   }
 
@@ -198,8 +192,9 @@ export function createCatalog(folder: string, changed: () => void) {
     if (lifetime.signal.aborted) return
     const posters = new Map<string, Cached>()
     for (const entry of next.values()) {
-      if (!posterFile.test(entry.file)) continue
-      const stem = entry.file.slice(0, -path.extname(entry.file).length).replace(/\.poster$/i, ".poster")
+      const match = posterFile.exec(entry.file)
+      if (!match) continue
+      const stem = entry.file.slice(0, match.index)
       const previous = posters.get(stem)
       if (previous && posterExtensions.indexOf(path.extname(previous.file).toLowerCase()) <= posterExtensions.indexOf(path.extname(entry.file).toLowerCase())) continue
       posters.set(stem, entry)
@@ -207,7 +202,7 @@ export function createCatalog(folder: string, changed: () => void) {
     for (const entry of next.values()) {
       if (!entry.image.kind) continue
       const stem = entry.file.slice(0, -path.extname(entry.file).length)
-      const poster = posters.get(`${stem}.poster`)?.image
+      const poster = posters.get(stem)?.image
       if (entry.image.poster?.id === poster?.id && entry.image.poster?.version === poster?.version) continue
       entry.image = { ...entry.image, poster: poster ? { id: poster.id, version: poster.version } : undefined }
     }
@@ -269,8 +264,6 @@ export function createCatalog(folder: string, changed: () => void) {
     },
     dispose() {
       lifetime.abort()
-      watcher?.close()
-      for (const monitor of parents.values()) monitor.watcher.close()
       parents.clear()
       cache.clear()
     },

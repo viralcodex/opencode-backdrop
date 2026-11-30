@@ -9,8 +9,8 @@ const htmlPolicy = "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-
 
 export async function createWallpaperMediaServer(open: ReturnType<typeof createCatalog>["openMedia"]) {
   const token = randomBytes(24).toString("hex")
-  const server = createServer((request, response) => {
-    void (async () => {
+  const server = createServer(async (request, response) => {
+    try {
       const url = new URL(request.url ?? "", "http://127.0.0.1")
       if (url.pathname !== `/${token}` || !["GET", "HEAD"].includes(request.method ?? "")) {
         response.writeHead(404).end()
@@ -46,10 +46,10 @@ export async function createWallpaperMediaServer(open: ReturnType<typeof createC
       } finally {
         await file.close()
       }
-    })().catch(() => {
+    } catch {
       if (!response.headersSent) response.writeHead(404).end()
       else response.destroy()
-    })
+    }
   })
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject)

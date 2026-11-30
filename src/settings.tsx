@@ -3,10 +3,9 @@ import { usePlugin } from "@opencode/plugin/gui"
 import type definition from "./gui"
 import { canRemoveWallpaper, changeWallpaper, checkWallpaperDuplicate, filterWallpapers, isLiveWallpaper, removeWallpaper, wallpaperTitle, type WallpaperChoice, type WallpaperFilter } from "./model"
 import { uploadImage } from "./image"
-import { appearanceControls, appearanceKeys, slideshowControls, wallpaperAppearance, type WallpaperTransition } from "./preferences"
+import { appearanceControls, appearanceKeys, slideshowControls, type WallpaperTransition } from "./preferences"
 import type { ThumbnailCache } from "./thumbnail-cache"
 import { WallpaperThumbnail } from "./thumbnail"
-import { WallpaperGalleryToggle } from "./gallery-toggle"
 import { WallpaperLiveIcon } from "./live-icon"
 import type { WallpaperReader } from "./render"
 
@@ -33,7 +32,6 @@ export function WallpaperSettings(props: {
   const galleryId = createUniqueId()
   let gallery!: HTMLDivElement
   let fileInput!: HTMLInputElement
-  const appearance = createMemo(() => wallpaperAppearance(settings.value))
   const limit = () => columns() * 2 - 1
   const filtered = createMemo(() => filterWallpapers(props.images(), filter()))
   const visibleImages = createMemo(() => expanded() ? filtered() : filtered().slice(0, limit()))
@@ -142,10 +140,7 @@ export function WallpaperSettings(props: {
                 <ctx.ui.Select<"cover" | "contain">
                   label={ctx.t("fit.title")}
                   value={settings.value.fit}
-                  options={[
-                    { value: "cover", label: ctx.t("fit.cover") },
-                    { value: "contain", label: ctx.t("fit.contain") },
-                  ]}
+                  options={(["cover", "contain"] as const).map((value) => ({ value, label: ctx.t(`fit.${value}`) }))}
                   onChange={(value) => settings.update((draft) => { draft.fit = value })}
                 />
               </div>
@@ -207,12 +202,13 @@ export function WallpaperSettings(props: {
               <Show when={!filtered().length}><p class="opencode-wallpaper-gallery-empty">{ctx.t("gallery.empty")}</p></Show>
               <Show when={expanded() || filtered().length > limit()}>
                 <div class="opencode-wallpaper-gallery-toggle">
-                  <WallpaperGalleryToggle
-                    expanded={expanded()}
-                    controls={galleryId}
-                    label={ctx.t(expanded() ? "gallery.showLess" : "gallery.showMore")}
-                    onToggle={() => setExpanded((value) => !value)}
-                  />
+                  <button
+                    type="button"
+                    class="opencode-wallpaper-gallery-toggle-button"
+                    aria-expanded={expanded()}
+                    aria-controls={galleryId}
+                    onClick={() => setExpanded((value) => !value)}
+                  >{ctx.t(expanded() ? "gallery.showLess" : "gallery.showMore")}</button>
                 </div>
               </Show>
             </div>
@@ -235,11 +231,7 @@ export function WallpaperSettings(props: {
             <ctx.ui.SettingsRow
               id="wallpaper-slideshow"
               title={ctx.t("slideshow.title")}
-              description={
-                <span>
-                  {ctx.t("slideshow.description")}
-                </span>
-              }
+              description={ctx.t("slideshow.description")}
             >
               <ctx.ui.Switch
                 label={ctx.t("slideshow.title")}
@@ -259,10 +251,7 @@ export function WallpaperSettings(props: {
                   <ctx.ui.Select<WallpaperTransition>
                     label={ctx.t("transition.title")}
                     value={settings.value.transition}
-                    options={[
-                      { value: "none", label: ctx.t("transition.none") },
-                      { value: "fade", label: ctx.t("transition.fade") },
-                    ]}
+                    options={(["none", "fade"] as const).map((value) => ({ value, label: ctx.t(`transition.${value}`) }))}
                     onChange={(value) => settings.update((draft) => { draft.transition = value })}
                   />
                 </ctx.ui.SettingsRow>
@@ -304,11 +293,11 @@ export function WallpaperSettings(props: {
                   min={appearanceControls[key].min}
                   max={appearanceControls[key].max}
                   step="1"
-                  value={appearance()[key]}
+                  value={settings.value[key]}
                   aria-label={ctx.t(`${key}.title`)}
                   onInput={(event) => settings.update((draft) => { draft[key] = event.currentTarget.valueAsNumber })}
                 />
-                <output>{appearance()[key]}%</output>
+                <output>{settings.value[key]}%</output>
               </label>
             </ctx.ui.SettingsRow>}
           </For>

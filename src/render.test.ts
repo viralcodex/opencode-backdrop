@@ -1,4 +1,4 @@
-import { afterEach, expect, jest, spyOn, test } from "bun:test"
+import { afterEach, expect, jest, mock, spyOn, test } from "bun:test"
 import { batch, createMemo, createRoot, createSignal } from "solid-js"
 import type { WallpaperChoice } from "./model"
 import { createWallpaperImage, createWallpaperVisibility } from "./render"
@@ -24,36 +24,31 @@ function fixture(duration = 0, animateVisibility = false) {
   } })
   spyOn(URL, "createObjectURL").mockImplementation(() => { const url = `blob:test-${urls.length}`; urls.push(url); return url })
   spyOn(URL, "revokeObjectURL").mockImplementation((url) => { revoked.push(url) })
-  let select!: (choice: WallpaperChoice | undefined) => void
-  let image!: ReturnType<typeof createWallpaperImage>
-  let visibility: ReturnType<typeof createWallpaperVisibility> | undefined
-  let setEnabled!: (enabled: boolean) => void
-  let setReducedMotion!: (reduced: boolean) => void
-  createRoot((cleanup) => {
+  const state = createRoot((cleanup) => {
     dispose = cleanup
+    let image!: ReturnType<typeof createWallpaperImage>
     const [selected, setSelected] = createSignal<WallpaperChoice>()
     const [enabled, updateEnabled] = createSignal(false)
     const [motion, updateMotion] = createSignal(false)
-    setEnabled = (value) => { updateEnabled(value) }
-    setReducedMotion = (value) => { updateMotion(value) }
-    visibility = animateVisibility ? createWallpaperVisibility(enabled, () => !!image.url, motion) : undefined
+    const visibility = animateVisibility ? createWallpaperVisibility(enabled, () => !!image.url, motion) : undefined
     const source = visibility ? createMemo<WallpaperChoice | undefined>(() => enabled() ? selected() : visibility?.enabled() ? image.choice : undefined) : selected
-    select = (choice) => {
+    const select = (choice: WallpaperChoice | undefined) => {
       if (!visibility) { setSelected(choice); return }
       batch(() => { if (choice) setSelected(choice); updateEnabled(!!choice) })
     }
     image = createWallpaperImage(source, async () => data, () => duration)
+    return { image, select, setEnabled: updateEnabled, setReducedMotion: updateMotion, visibility }
   })
-  const choose = (id: string) => select({ id, title: id, version: "1", image: data })
-  return { image, choose, select, setEnabled, setReducedMotion, visibility }
+  const choose = (id: string) => state.select({ id, title: id, version: "1", image: data })
+  const load = async (id: string) => { choose(id); decodes.at(-1)!.resolve(); await flush() }
+  return { ...state, choose, load }
 }
 
 afterEach(() => {
   dispose?.()
   dispose = undefined
   jest.useRealTimers()
-  spyOn(URL, "createObjectURL").mockRestore()
-  spyOn(URL, "revokeObjectURL").mockRestore()
+  mock.restore()
   if (originalImage) Object.defineProperty(globalThis, "Image", originalImage)
   else Reflect.deleteProperty(globalThis, "Image")
 })
@@ -62,39 +57,29 @@ const flush = async () => { await Promise.resolve(); await Promise.resolve(); aw
 
 test("keeps the current frame during reads and decoding, then releases it for an instant switch", async () => {
   const f = fixture()
-  f.choose("a")
-  decodes[0].resolve()
-  await flush()
-  expect(f.image.url).toBe("blob:test-0")
+  await f.load("a")
   f.choose("b")
   expect(f.image.loading).toBe(true)
   expect(f.image.url).toBe("blob:test-0")
   expect(revoked).toEqual([])
   decodes[1].resolve()
   await flush()
-  expect(f.image.url).toBe("blob:test-1")
-  expect(f.image.previous).toBeUndefined()
+  expect(f.image).toMatchObject({ url: "blob:test-1", previous: undefined })
   expect(revoked).toEqual(["blob:test-0"])
 })
 
 test("retains outgoing URLs until fades finish and releases every frame on cleanup", async () => {
   jest.useFakeTimers()
   const f = fixture(800)
-  f.choose("a")
-  decodes[0].resolve()
-  await flush()
-  f.choose("b")
-  decodes[1].resolve()
-  await flush()
+  await f.load("a")
+  await f.load("b")
   expect(f.image.previous?.url).toBe("blob:test-0")
   expect(f.image.transition).toBe(800)
   expect(revoked).toEqual([])
   jest.advanceTimersByTime(800)
   expect(f.image.previous).toBeUndefined()
   expect(revoked).toEqual(["blob:test-0"])
-  f.choose("c")
-  decodes[2].resolve()
-  await flush()
+  await f.load("c")
   dispose?.()
   dispose = undefined
   expect(revoked.sort()).toEqual(["blob:test-0", "blob:test-1", "blob:test-2"])
@@ -103,18 +88,13 @@ test("retains outgoing URLs until fades finish and releases every frame on clean
 
 test("preserves the last readable image on failure and clears it when its source is removed", async () => {
   const f = fixture()
-  f.choose("a")
-  decodes[0].resolve()
-  await flush()
+  await f.load("a")
   f.choose("b")
   decodes[1].reject()
   await flush()
-  expect(f.image.url).toBe("blob:test-0")
-  expect(f.image.error).toBe("image.decodeError")
-  expect(f.image.loading).toBe(false)
+  expect(f.image).toMatchObject({ url: "blob:test-0", error: "image.decodeError", loading: false })
   f.select(undefined)
-  expect(f.image.url).toBe("")
-  expect(f.image.width).toBe(0)
+  expect(f.image).toMatchObject({ url: "", width: 0 })
   expect(revoked.sort()).toEqual(["blob:test-0", "blob:test-1"])
 })
 
@@ -126,9 +106,7 @@ test("aborts rapid selections without letting stale decodes replace the current 
   await flush()
   decodes[0].resolve()
   await flush()
-  expect(f.image.url).toBe("blob:test-1")
-  expect(f.image.previous).toBeUndefined()
-  expect(f.image.error).toBe("")
+  expect(f.image).toMatchObject({ url: "blob:test-1", previous: undefined, error: "" })
   expect(revoked).toContain("blob:test-0")
 })
 
@@ -162,9 +140,7 @@ test("holds the decoded wallpaper through off fades, reverses quick toggles, and
   expect(f.image.url).toBe("")
   expect(revoked.sort()).toEqual(["blob:test-0", "blob:test-1"])
   expect(jest.getTimerCount()).toBe(0)
-  f.choose("a")
-  decodes[2].resolve()
-  await flush()
+  await f.load("a")
   f.setReducedMotion(true)
   expect(f.visibility?.fade()).toBeUndefined()
   f.select(undefined)
