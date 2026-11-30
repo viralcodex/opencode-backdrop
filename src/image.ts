@@ -2,10 +2,10 @@ import { Schema } from "effect"
 import { maxImageBytes } from "./contract"
 
 const base64 = /^[A-Za-z0-9+/]+={0,2}$/
-const rasterTypes = new Set(["image/png", "image/jpeg", "image/webp"])
+const rasterTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "image/apng"])
 
 export const StoredImage = Schema.String.check(
-  Schema.isPattern(/^(?:data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2})?$/),
+  Schema.isPattern(/^(?:data:image\/(?:png|jpeg|webp|gif|apng);base64,[A-Za-z0-9+/]+={0,2})?$/),
   Schema.isMaxLength("data:image/jpeg;base64,".length + 4 * Math.ceil(maxImageBytes / 3)),
   Schema.makeFilter((image: string) => {
     const data = imageBytes(image)
@@ -18,8 +18,22 @@ export function checkImage(file: Pick<File, "type" | "size">) {
   if (file.size === 0 || file.size > maxImageBytes) throw new Error("image.sizeError")
 }
 
+export function animatedImage(data: Uint8Array, type: string) {
+  if (type === "image/gif" || type === "image/apng") return true
+  if (type === "image/webp") return data.length > 20 && new TextDecoder().decode(data.subarray(12, 16)) === "VP8X" && !!(data[20] & 2)
+  if (type === "image/svg+xml") return /<(?:animate\w*|set)\b|\banimation(?:-[\w-]+)?\s*[:=]/i.test(new TextDecoder().decode(data).replace(/<!--[\s\S]*?-->/g, ""))
+  if (type !== "image/png") return false
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
+  for (let offset = 8; offset + 12 <= data.length; offset += view.getUint32(offset) + 12) {
+    const chunk = view.getUint32(offset + 4)
+    if (chunk === 0x6163544c) return offset + 16 <= data.length && view.getUint32(offset + 8) > 1
+    if (chunk === 0x49444154) return false
+  }
+  return false
+}
+
 export function wallpaperBlob(image: string) {
-  const match = /^data:(image\/(?:png|jpeg|webp|svg\+xml))(;base64)?,([\s\S]+)$/.exec(image)
+  const match = /^data:(image\/(?:png|jpeg|webp|gif|apng|svg\+xml))(;base64)?,([\s\S]+)$/.exec(image)
   if (!match) throw new Error("image.decodeError")
   const [, type, encoded, data] = match
   if (encoded && (data.length % 4 !== 0 || base64Size(data) > maxImageBytes || !base64.test(data))) throw new Error("image.decodeError")
@@ -58,21 +72,26 @@ export async function thumbnailBlob(data: string, signal: AbortSignal): Promise<
   const url = URL.createObjectURL(wallpaperBlob(data))
   try {
     const image = await decodeWallpaper(url, signal)
-    const canvas = document.createElement("canvas")
-    const scale = Math.min(1, 320 / image.naturalWidth, 200 / image.naturalHeight)
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
-    const context = canvas.getContext("2d")
-    if (!context) throw new Error("image.decodeError")
-    context.drawImage(image, 0, 0, canvas.width, canvas.height)
-    const blob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("image.decodeError")), "image/png")
-    })
-    signal.throwIfAborted()
-    return { blob, width: canvas.width, height: canvas.height }
+    return await thumbnail(image, image.naturalWidth, image.naturalHeight, signal)
   } finally {
     URL.revokeObjectURL(url)
   }
+}
+
+export async function thumbnail(image: CanvasImageSource, width: number, height: number, signal: AbortSignal): Promise<ThumbnailBlob> {
+  signal.throwIfAborted()
+  const canvas = document.createElement("canvas")
+  const scale = Math.min(1, 320 / width, 200 / height)
+  canvas.width = Math.max(1, Math.round(width * scale))
+  canvas.height = Math.max(1, Math.round(height * scale))
+  const context = canvas.getContext("2d")
+  if (!context) throw new Error("image.decodeError")
+  context.drawImage(image, 0, 0, canvas.width, canvas.height)
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("image.decodeError")), "image/png")
+  })
+  signal.throwIfAborted()
+  return { blob, width: canvas.width, height: canvas.height }
 }
 
 export async function uploadImage(file: File, signal: AbortSignal) {

@@ -19,7 +19,7 @@ const [packed] = JSON.parse(output) as { size: number; unpackedSize: number; fil
 assert(packed, "npm pack returned no package")
 const files = packed.files.map((file) => file.path).sort()
 assert.deepEqual(files, [
-  "LICENSE", "README.md", "package.json",
+  "LICENSE", "README.md", "CHANGELOG.md", "package.json",
   ...new Set(Object.values(manifest.exports).map((file) => file.replace(/^\.\//, ""))),
 ].sort(), "Unexpected package contents. Keep local images, tests and build tools out of the release.")
 assert(packed.unpackedSize < 256 * 1024, "Package exceeds the 256 KiB release budget")

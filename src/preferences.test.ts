@@ -26,6 +26,17 @@ test("rejects duplicate upload identities", () => {
   expect(() => Schema.decodeUnknownSync(Preferences)({ ...initial, images: [upload, upload] })).toThrow()
 })
 
+test("round-trips animated uploads alongside existing images without changing bytes or selection", () => {
+  const saved = { ...initial, enabled: true, preset: "upload:gif", tint: 42, images: [
+    { id: "upload:png", name: "old.png", image: "data:image/png;base64,YWJj" },
+    { id: "upload:gif", name: "fish.gif", image: "data:image/gif;base64,R0lGODlh" },
+    { id: "upload:apng", name: "fish.apng", image: "data:image/apng;base64,YWJj" },
+  ] }
+  const restored = Schema.decodeUnknownSync(StoredPreferences)(saved)
+  expect(restored).toEqual(saved)
+  expect(Schema.decodeUnknownSync(StoredPreferences)(Schema.encodeSync(StoredPreferences)(restored))).toEqual(saved)
+})
+
 test("recovers unrelated persisted fields without dropping legacy or current uploads", () => {
   const image = "data:image/png;base64,YWJj"
   const uploaded = { id: "upload:one", name: "one.png", image }

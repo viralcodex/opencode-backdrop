@@ -1,12 +1,14 @@
 import { createMemo, createRenderEffect, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, type Accessor } from "solid-js"
 import { usePlugin } from "@opencode/plugin/gui"
 import type definition from "./gui"
-import { canRemoveWallpaper, changeWallpaper, checkWallpaperDuplicate, removeWallpaper, wallpaperTitle, type WallpaperChoice } from "./model"
+import { canRemoveWallpaper, changeWallpaper, checkWallpaperDuplicate, filterWallpapers, isLiveWallpaper, removeWallpaper, wallpaperTitle, type WallpaperChoice, type WallpaperFilter } from "./model"
 import { uploadImage } from "./image"
 import { appearanceControls, appearanceKeys, slideshowControls, wallpaperAppearance, type WallpaperTransition } from "./preferences"
 import type { ThumbnailCache } from "./thumbnail-cache"
 import { WallpaperThumbnail } from "./thumbnail"
 import { WallpaperGalleryToggle } from "./gallery-toggle"
+import { WallpaperLiveIcon } from "./live-icon"
+import type { WallpaperReader } from "./render"
 
 export function WallpaperSettings(props: {
   images: Accessor<readonly WallpaperChoice[]>
@@ -14,6 +16,7 @@ export function WallpaperSettings(props: {
   select: (choice: string) => void
   setEnabled: (enabled: boolean) => void
   thumbnails: ThumbnailCache
+  read: WallpaperReader
   folder: Accessor<string>
   changeFolder: (folder: string, signal: AbortSignal) => Promise<boolean>
 }) {
@@ -23,12 +26,17 @@ export function WallpaperSettings(props: {
   const [folderRequest, setFolderRequest] = createSignal<AbortController>()
   const [expanded, setExpanded] = createSignal(false)
   const [columns, setColumns] = createSignal(1)
+  const [filter, setFilter] = createSignal<WallpaperFilter>("all")
+  const [hovered, setHovered] = createSignal<string>()
+  const [focused, setFocused] = createSignal<string>()
+  const preview = () => hovered() ?? focused()
   const galleryId = createUniqueId()
   let gallery!: HTMLDivElement
   let fileInput!: HTMLInputElement
   const appearance = createMemo(() => wallpaperAppearance(settings.value))
   const limit = () => columns() * 2 - 1
-  const visibleImages = createMemo(() => expanded() ? props.images() : props.images().slice(0, limit()))
+  const filtered = createMemo(() => filterWallpapers(props.images(), filter()))
+  const visibleImages = createMemo(() => expanded() ? filtered() : filtered().slice(0, limit()))
   onMount(() => {
     const measure = () => {
       const tracks = getComputedStyle(gallery).gridTemplateColumns
@@ -116,7 +124,7 @@ export function WallpaperSettings(props: {
                 </div>
               }
             >
-              <ctx.ui.Button busy={!!folderRequest()} disabled={!!folderRequest()} onClick={() => void chooseFolder()}>
+              <ctx.ui.Button busy={!!folderRequest()} disabled={!!folderRequest()} onClick={() => { void chooseFolder() }}>
                 {ctx.t("folders.choose")}
               </ctx.ui.Button>
             </ctx.ui.SettingsRow>
@@ -124,15 +132,23 @@ export function WallpaperSettings(props: {
           <ctx.ui.SettingsRow id="wallpaper-preset" title={
             <div class="opencode-wallpaper-gallery-heading">
               <span>{ctx.t("preset.title")}</span>
-              <ctx.ui.Select<"cover" | "contain">
-                label={ctx.t("fit.title")}
-                value={settings.value.fit}
-                options={[
-                  { value: "cover", label: ctx.t("fit.cover") },
-                  { value: "contain", label: ctx.t("fit.contain") },
-                ]}
-                onChange={(value) => settings.update((draft) => { draft.fit = value })}
-              />
+              <div class="opencode-wallpaper-gallery-controls">
+                <ctx.ui.Select<WallpaperFilter>
+                  label={ctx.t("gallery.filter")}
+                  value={filter()}
+                  options={(["all", "static", "live"] as const).map((value) => ({ value, label: ctx.t(`gallery.${value}`) }))}
+                  onChange={(value) => { setHovered(undefined); setFocused(undefined); setExpanded(false); setFilter(value) }}
+                />
+                <ctx.ui.Select<"cover" | "contain">
+                  label={ctx.t("fit.title")}
+                  value={settings.value.fit}
+                  options={[
+                    { value: "cover", label: ctx.t("fit.cover") },
+                    { value: "contain", label: ctx.t("fit.contain") },
+                  ]}
+                  onChange={(value) => settings.update((draft) => { draft.fit = value })}
+                />
+              </div>
             </div>
           }>
             <div class="opencode-wallpaper-gallery-section">
@@ -143,11 +159,22 @@ export function WallpaperSettings(props: {
                       <button
                         type="button"
                         class="opencode-wallpaper-choice"
+                        aria-label={wallpaperTitle(preset, ctx.t)}
+                        aria-description={isLiveWallpaper(preset) ? ctx.t("image.live") : undefined}
                         aria-pressed={props.selected()?.id === preset.id}
+                        onPointerEnter={(event) => { if (event.pointerType !== "touch" && isLiveWallpaper(preset)) setHovered(preset.id) }}
+                        onPointerLeave={() => { if (hovered() === preset.id) setHovered(undefined) }}
+                        onFocus={(event) => { if (event.currentTarget.matches(":focus-visible") && isLiveWallpaper(preset)) setFocused(preset.id) }}
+                        onBlur={() => { if (focused() === preset.id) setFocused(undefined) }}
                         onClick={() => select(preset.id)}
                       >
-                        <WallpaperThumbnail choice={preset} cache={props.thumbnails} t={ctx.t} />
-                        <span>{wallpaperTitle(preset, ctx.t)}</span>
+                        <WallpaperThumbnail choice={preset} cache={props.thumbnails} t={ctx.t} preview={preview() === preset.id} read={props.read} />
+                        <span class="opencode-wallpaper-caption">
+                          <span>{wallpaperTitle(preset, ctx.t)}</span>
+                          <Show when={isLiveWallpaper(preset)}>
+                            <WallpaperLiveIcon label={ctx.t("image.live")} />
+                          </Show>
+                        </span>
                       </button>
                       <Show when={canRemoveWallpaper(preset)}>
                         <button
@@ -177,7 +204,8 @@ export function WallpaperSettings(props: {
                   <span class="opencode-wallpaper-add-icon" aria-hidden="true">+</span>
                 </button>
               </div>
-              <Show when={expanded() || props.images().length > limit()}>
+              <Show when={!filtered().length}><p class="opencode-wallpaper-gallery-empty">{ctx.t("gallery.empty")}</p></Show>
+              <Show when={expanded() || filtered().length > limit()}>
                 <div class="opencode-wallpaper-gallery-toggle">
                   <WallpaperGalleryToggle
                     expanded={expanded()}
@@ -193,7 +221,7 @@ export function WallpaperSettings(props: {
               class="opencode-wallpaper-file-input"
               type="file"
               hidden
-              accept="image/png,image/jpeg,image/webp"
+              accept="image/png,image/jpeg,image/webp,image/gif,image/apng"
               aria-label={ctx.t("image.choose")}
               disabled={!!request()}
               onChange={(event) => {
