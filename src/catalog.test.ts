@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
 import * as fs from "node:fs"
 import * as promises from "node:fs/promises"
-import { mkdir, mkdtemp, realpath, rename, rm, symlink, truncate } from "node:fs/promises"
+import { mkdir, mkdtemp, realpath, rm, symlink, truncate } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { createCatalog, wallpaperFolder, wallpaperFolderLabel } from "./catalog"
@@ -100,21 +100,6 @@ test("keeps canonical identities and same-stem files distinct while watching nes
   await Bun.write(path.join(folder, "nested", "new.svg"), svg)
   await catalog.until(() => catalog.state().images.length === 3)
   expect(catalog.state().images.find((image) => image.title === path.join("nested", "new"))?.id).toBe(`file:${encodeURIComponent(path.join(folder, "nested", "new.svg"))}`)
-})
-
-test("reattaches watching after the folder is deleted and recreated", async () => {
-  const directory = await fixture()
-  const folder = path.join(directory, "images")
-  await mkdir(folder)
-  const catalog = tracked(folder)
-  await catalog.refresh()
-  await rm(folder, { recursive: true })
-  await catalog.until(() => catalog.state().error.includes("ENOENT"))
-  await rename(await fixture({ "restored.svg": svg }), folder)
-  await catalog.until(() => !catalog.state().error && catalog.state().images.length > 0)
-  await Bun.write(path.join(folder, "another.svg"), svg)
-  await catalog.until(() => catalog.state().images.length === 2)
-  expect(catalog.state().images.map((image) => image.title)).toEqual(["another", "restored"])
 })
 
 test("a refresh requested during an active scan includes subsequent filesystem changes", async () => {

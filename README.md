@@ -9,7 +9,7 @@ https://github.com/user-attachments/assets/72617017-5f4d-4153-94dd-635d6eaea54d
 ## Install
 
 ```sh
-opencode plugin add 'github:viralcodex/opencode-backdrop#v0.3.0'
+opencode plugin add 'github:viralcodex/opencode-backdrop#v0.3.1'
 ```
 
 This installs the plugin globally. Alternatively, add it to your global `opencode.json` or `opencode.jsonc`, keeping any existing plugins. Do not add it to `cli.json`.
@@ -17,7 +17,7 @@ This installs the plugin globally. Alternatively, add it to your global `opencod
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["github:viralcodex/opencode-backdrop#v0.3.0"],
+  "plugins": ["github:viralcodex/opencode-backdrop#v0.3.1"],
 }
 ```
 
@@ -46,7 +46,7 @@ You can set an initial folder with an absolute path instead of choosing one in S
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
     {
-      "package": "github:viralcodex/opencode-backdrop#v0.3.0",
+      "package": "github:viralcodex/opencode-backdrop#v0.3.1",
       "options": { "folder": "/absolute/path/to/wallpapers" },
     },
   ],

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+- Resume videos and restart HTML wallpapers after focus or visibility interruptions without changing the selected wallpaper. HTML simulation state resets on recovery; sandbox restrictions stay unchanged.
+- Fix a catalog refresh-completion race and simplify thumbnail ownership, header alignment, gallery controls and styles.
+- Consolidate overlapping tests and verify folder deletion/recreation under Desktop's Node runtime, including direct folders, aliases and atomic replacements.
+
 ## 0.3.0
 
 - Add muted, looping MP4 and WebM wallpapers, animated GIF and APNG uploads, and self-contained HTML wallpapers.
