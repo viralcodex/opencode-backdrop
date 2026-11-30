@@ -20,23 +20,25 @@
   width: 100%;
 }
 
-.opencode-wallpaper-gallery-toggle-button {
-  padding: 6px 12px;
+.opencode-wallpaper-gallery-toggle-button,
+.opencode-wallpaper-gallery button,
+.opencode-wallpaper-duration input,
+.opencode-wallpaper-picker-search,
+.opencode-wallpaper-picker-choice {
   border: 1px solid var(--v2-border-border-base);
   border-radius: 6px;
   background: var(--v2-background-bg-layer-01);
   color: var(--v2-text-text-base);
   font: inherit;
+}
+
+.opencode-wallpaper-gallery-toggle-button {
+  padding: 6px 12px;
   cursor: pointer;
 }
 
 .opencode-wallpaper-gallery-toggle-button:hover {
   background: var(--v2-background-bg-layer-02);
-}
-
-.opencode-wallpaper-gallery-toggle-button:focus-visible {
-  outline: 2px solid var(--v2-border-border-focus);
-  outline-offset: 2px;
 }
 
 .opencode-wallpaper-gallery {
@@ -58,29 +60,24 @@
   min-width: 0;
 }
 
-.opencode-wallpaper-gallery-heading {
+.opencode-wallpaper-gallery-heading,
+.opencode-wallpaper-gallery-controls,
+.opencode-wallpaper-range,
+.opencode-wallpaper-picker-footer {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
 }
 
-.opencode-wallpaper-gallery-controls {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
+.opencode-wallpaper-gallery-heading,
+.opencode-wallpaper-picker-footer {
+  justify-content: space-between;
 }
 
 .opencode-wallpaper-gallery button {
   padding: 4px;
-  border-radius: 6px;
-  border: 1px solid var(--v2-border-border-base);
-  color: var(--v2-text-text-base);
-  background: var(--v2-background-bg-layer-01);
   text-align: start;
-  font: inherit;
   cursor: pointer;
 }
 
@@ -225,7 +222,9 @@
   display: none;
 }
 
-.opencode-wallpaper-gallery button:focus-visible {
+.opencode-wallpaper-gallery-toggle-button:focus-visible,
+.opencode-wallpaper-gallery button:focus-visible,
+.opencode-wallpaper-duration input:focus-visible {
   outline: 2px solid var(--v2-border-border-focus);
   outline-offset: 2px;
 }
@@ -233,13 +232,6 @@
 .opencode-wallpaper-gallery button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
-}
-
-.opencode-wallpaper-range {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .opencode-wallpaper-range output {
@@ -274,22 +266,11 @@
 .opencode-wallpaper-duration input {
   width: 8ch;
   text-align: center;
-  font-variant-numeric: tabular-nums;
 }
 
 .opencode-wallpaper-duration input,
 .opencode-wallpaper-picker-search {
   padding: 6px 8px;
-  border: 1px solid var(--v2-border-border-base);
-  border-radius: 6px;
-  background: var(--v2-background-bg-layer-01);
-  color: var(--v2-text-text-base);
-  font: inherit;
-}
-
-.opencode-wallpaper-duration input:focus-visible {
-  outline: 2px solid var(--v2-border-border-focus);
-  outline-offset: 2px;
 }
 
 .opencode-wallpaper-duration input:disabled {
@@ -327,10 +308,7 @@
   width: 100%;
   padding: 8px;
   border: 0;
-  border-radius: 6px;
   background: transparent;
-  color: var(--v2-text-text-base);
-  font: inherit;
   text-align: start;
   cursor: pointer;
 }
@@ -351,10 +329,5 @@
 }
 
 .opencode-wallpaper-picker-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
   width: 100%;
 }

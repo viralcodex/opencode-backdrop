@@ -109,11 +109,14 @@ export function createWallpaperThumbnail(selected: Accessor<WallpaperChoice | un
   const source = imageSource(selected)
   createRenderEffect(() => {
     const choice = source()
-    const controller = new AbortController()
+    let active = true
     let lease: ThumbnailLease | undefined
-    onCleanup(() => { controller.abort(); lease?.release() })
+    onCleanup(() => { active = false; lease?.release() })
     setState({ url: "", width: 0, height: 0, loading: !!choice, error: "" })
     if (!choice) return
+    const fail = (error: unknown) => {
+      if (active) setState({ loading: false, error: error instanceof Error ? error.message : String(error) })
+    }
     try {
       lease = cache.acquire(choice)
       if (lease.value) {
@@ -121,13 +124,9 @@ export function createWallpaperThumbnail(selected: Accessor<WallpaperChoice | un
         return
       }
       void lease.ready.then((thumbnail) => {
-        if (!controller.signal.aborted) setState({ ...thumbnail, loading: false })
-      }, (error: unknown) => {
-        if (!controller.signal.aborted) setState({ loading: false, error: error instanceof Error ? error.message : String(error) })
-      })
-    } catch (error) {
-      setState({ loading: false, error: error instanceof Error ? error.message : String(error) })
-    }
+        if (active) setState({ ...thumbnail, loading: false })
+      }, fail)
+    } catch (error) { fail(error) }
   })
   return state
 }

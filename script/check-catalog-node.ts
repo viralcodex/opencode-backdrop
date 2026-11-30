@@ -24,21 +24,18 @@ const scenario = `
   const aliases = path.join(directory, 'aliases')
   const alias = path.join(aliases, 'alias')
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
-  const pending = new Set()
-  const catalog = createCatalog(alias, () => { for (const notify of [...pending]) notify() })
+  let notify = () => {}
+  const catalog = createCatalog(alias, () => notify())
   const waitFor = (predicate) => new Promise((resolve, reject) => {
-    if (predicate()) { resolve(); return }
-    const notify = () => {
+    notify = () => {
       if (!predicate()) return
       clearTimeout(timer)
-      pending.delete(notify)
       resolve()
     }
     const timer = setTimeout(() => {
-      pending.delete(notify)
       reject(new Error('Filesystem event did not update the catalog: ' + JSON.stringify(catalog.state())))
     }, 5000)
-    pending.add(notify)
+    notify()
   })
   try {
     await fs.mkdir(target)

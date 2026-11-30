@@ -4,14 +4,14 @@ import { Schema } from "effect"
 export const maxImageBytes = 8 * 1024 * 1024
 export const maxVideoBytes = 256 * 1024 * 1024
 
+export const ImageRequest = Schema.Struct({ id: Schema.String, version: Schema.String })
+
 export const Wallpaper = Schema.Struct({
   id: Schema.String, title: Schema.String, version: Schema.String,
   kind: Schema.optional(Schema.Literals(["video", "html"])),
   animated: Schema.optional(Schema.Boolean),
-  poster: Schema.optional(Schema.Struct({ id: Schema.String, version: Schema.String })),
+  poster: Schema.optional(ImageRequest),
 })
-
-export const ImageRequest = Schema.Struct({ id: Schema.String, version: Schema.String })
 
 export const Catalog = Ipc.define({
   id: "wallpaper.catalog.v7",

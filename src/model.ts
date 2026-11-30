@@ -24,15 +24,11 @@ export function selectedWallpaper(settings: Pick<WallpaperPreferences, "preset">
   return images.find((image) => image.id === settings.preset)
 }
 
-export function uploadedWallpapers(settings: SavedImages): readonly UploadedWallpaper[] {
-  return settings.images
-}
-
 export function wallpaperCatalog(images: readonly (typeof Wallpaper.Type)[] = [], settings: SavedImages = initial, previous: readonly WallpaperChoice[] = []): WallpaperChoice[] {
   const saved = new Map(previous.map((image) => [image.id, image]))
   return [
     ...images,
-    ...uploadedWallpapers(settings).map((upload) => {
+    ...settings.images.map((upload) => {
       const title = wallpaperName(upload.name)
       const cached = saved.get(upload.id)
       if (cached?.image === upload.image && cached.title === title) return cached
@@ -73,7 +69,7 @@ export function wallpaperTitle(image: WallpaperChoice, t: (key: string) => strin
 export function checkWallpaperDuplicate(upload: { name: string; image?: string }, settings: SavedImages, images: readonly WallpaperChoice[]) {
   const key = filenameKey(upload.name)
   const bytes = imageBytes(upload.image ?? "")
-  for (const saved of uploadedWallpapers(settings)) {
+  for (const saved of settings.images) {
     if (saved.name && filenameKey(saved.name) === key) throw new Error("image.duplicateName")
     if (bytes && bytes === imageBytes(saved.image)) throw new Error("image.duplicateImage")
   }
@@ -85,8 +81,7 @@ export function checkWallpaperDuplicate(upload: { name: string; image?: string }
 
 function wallpaperFilename(id: string) {
   if (!id.startsWith("file:")) return ""
-  const path = id.slice(5)
-  return decodeURIComponent(path)
+  return decodeURIComponent(id.slice(5))
 }
 
 function filenameKey(name: string) {

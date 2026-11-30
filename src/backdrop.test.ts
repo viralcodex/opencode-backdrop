@@ -1,25 +1,17 @@
 import { expect, test } from "bun:test"
 import { alignWallpaperHeaders, wallpaperHeaderGeometry } from "./backdrop"
 
-test("aligns header copies to the entire panel without stretching the image", () => {
+test.each([
+  ["cover", "1200px 600px", "-200px -50px"],
+  ["contain", "1000px 500px", "-100px 0px"],
+] as const)("aligns header copies to the panel's centered %s image", (fit, size, position) => {
   expect(wallpaperHeaderGeometry(
     { left: 20, top: 40, width: 1000, height: 600 },
     { left: 120, top: 90, width: 744, height: 36 },
-    { width: 2000, height: 1000 }, "cover",
+    { width: 2000, height: 1000 }, fit,
   )).toEqual({
-    "--wallpaper-background-size": "1200px 600px",
-    "--wallpaper-background-position": "-200px -50px",
-  })
-})
-
-test("uses the same centered letterboxes as the panel in contain mode", () => {
-  expect(wallpaperHeaderGeometry(
-    { left: 20, top: 40, width: 1000, height: 600 },
-    { left: 120, top: 90, width: 744, height: 36 },
-    { width: 2000, height: 1000 }, "contain",
-  )).toEqual({
-    "--wallpaper-background-size": "1000px 500px",
-    "--wallpaper-background-position": "-100px 0px",
+    "--wallpaper-background-size": size,
+    "--wallpaper-background-position": position,
   })
 })
 

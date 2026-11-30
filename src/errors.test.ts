@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import type { ToastOptions } from "@opencode/plugin/gui"
 import { createWallpaperErrorReporter } from "./errors"
 
-test("unchanged background errors do not repeat, but recovered errors can notify again", () => {
+test("deduplicates errors until recovery, source removal, or an image version change", () => {
   const shown: ToastOptions[] = []
   const report = createWallpaperErrorReporter({ show(options) { shown.push(options); return { dismiss() {} } } })
   report("folder", "Wallpaper folder", ["example.jpg: too large", "other.png: empty"])
@@ -17,20 +17,12 @@ test("unchanged background errors do not repeat, but recovered errors can notify
   report("folder", "Wallpaper folder", [])
   report("folder", "Wallpaper folder", ["example.jpg: too large"])
   expect(shown[2]?.description).toBe("example.jpg: too large")
-})
-
-test("drops deduplication state for removed sources", () => {
-  const shown: ToastOptions[] = []
-  const report = createWallpaperErrorReporter({ show(options) { shown.push(options); return { dismiss() {} } } })
+  shown.length = 0
   report("old", "Wallpapers", ["Unreadable image"])
   report.retain(["current"])
   report("old", "Wallpapers", ["Unreadable image"])
   expect(shown).toHaveLength(2)
-})
-
-test("image failures are shared across the active image and thumbnails, but new versions can notify", () => {
-  const shown: ToastOptions[] = []
-  const report = createWallpaperErrorReporter({ show(options) { shown.push(options); return { dismiss() {} } } })
+  shown.length = 0
   report("image:example:1", "Wallpapers", ["Unreadable image", "Unreadable image", ""])
   report("image:example:1", "Wallpapers", ["Unreadable image"])
   expect(shown).toHaveLength(1)

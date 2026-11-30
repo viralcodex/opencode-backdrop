@@ -9,13 +9,10 @@ export type ThumbnailCache = ReturnType<typeof createThumbnailCache>
 type Entry = {
   choice: WallpaperChoice
   controller: AbortController
-  ready: Promise<Thumbnail>
-  resolve: (thumbnail: Thumbnail) => void
-  reject: (error: unknown) => void
+  result: PromiseWithResolvers<Thumbnail>
   value?: Thumbnail
   bytes: number
   users: number
-  retired: boolean
 }
 
 export function createThumbnailCache(
@@ -26,16 +23,14 @@ export function createThumbnailCache(
 ) {
   const entries = new Map<string, Entry>()
   const retired = new Set<Entry>()
-  const idle = new Map<Entry, number>()
+  const idle = new Set<Entry>()
   const permits = Semaphore.makeUnsafe(concurrency)
   let idleBytes = 0
   let disposed = false
 
   function activate(entry: Entry) {
-    const bytes = idle.get(entry)
-    if (bytes === undefined) return
-    idle.delete(entry)
-    idleBytes -= bytes
+    if (!idle.delete(entry)) return
+    idleBytes -= entry.bytes
   }
 
   function revoke(entry: Entry) {
@@ -46,20 +41,17 @@ export function createThumbnailCache(
   }
 
   function discard(entry: Entry) {
-    if (entry.retired) return
-    activate(entry)
+    if (entry.controller.signal.aborted) return
     if (entries.get(entry.choice.id) === entry) entries.delete(entry.choice.id)
-    entry.retired = true
     entry.controller.abort()
-    entry.reject(entry.controller.signal.reason)
+    entry.result.reject(entry.controller.signal.reason)
     if (entry.users) retired.add(entry)
     else revoke(entry)
   }
 
   function park(entry: Entry) {
-    if (entry.users || entry.retired) return
-    activate(entry)
-    idle.set(entry, entry.bytes)
+    if (entry.users || entry.controller.signal.aborted) return
+    idle.add(entry)
     idleBytes += entry.bytes
     while (idle.size > maxEntries || idleBytes > maxBytes) {
       const oldest = idle.keys().next().value
@@ -75,11 +67,12 @@ export function createThumbnailCache(
     })), { signal: entry.controller.signal }).then((thumbnail) => {
       entry.controller.signal.throwIfAborted()
       entry.value = { url: URL.createObjectURL(thumbnail.blob), width: thumbnail.width, height: thumbnail.height }
+      activate(entry)
       entry.bytes = thumbnail.blob.size
-      entry.resolve(entry.value)
+      entry.result.resolve(entry.value)
       park(entry)
     }).catch((error: unknown) => {
-      entry.reject(error)
+      entry.result.reject(error)
       discard(entry)
     })
   }
@@ -92,8 +85,7 @@ export function createThumbnailCache(
       entry = undefined
     }
     if (!entry) {
-      const { promise: ready, resolve, reject } = Promise.withResolvers<Thumbnail>()
-      entry = { choice: { ...choice }, controller: new AbortController(), ready, resolve, reject, users: 0, bytes: 0, retired: false }
+      entry = { choice: { ...choice }, controller: new AbortController(), result: Promise.withResolvers<Thumbnail>(), users: 0, bytes: 0 }
       loadEntry(entry)
     }
     const current = entry
@@ -103,12 +95,12 @@ export function createThumbnailCache(
     let released = false
     return {
       value: current.value,
-      ready: current.ready,
+      ready: current.result.promise,
       release() {
         if (released) return
         released = true
         current.users--
-        if (current.retired && !current.users) revoke(current)
+        if (current.controller.signal.aborted && !current.users) revoke(current)
         else park(current)
       },
     }
@@ -118,14 +110,10 @@ export function createThumbnailCache(
     if (disposed) return
     disposed = true
     signal?.removeEventListener("abort", dispose)
-    for (const entry of new Set([...entries.values(), ...retired])) {
+    for (const entry of [...entries.values(), ...retired]) {
       discard(entry)
       revoke(entry)
     }
-    entries.clear()
-    retired.clear()
-    idle.clear()
-    idleBytes = 0
   }
   signal?.addEventListener("abort", dispose, { once: true })
   if (signal?.aborted) dispose()

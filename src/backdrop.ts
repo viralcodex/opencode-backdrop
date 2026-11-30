@@ -21,7 +21,7 @@ export function alignWallpaperHeaders(options: { image: { width: number; height:
   if (!(options.image.width > 0 && options.image.height > 0)) return () => {}
   type Saved = { attribute: string | null; properties: Map<string, { value: string; priority: string }> }
   const saved = new Map<HTMLElement, Saved>()
-  const observed = new Set<Element>()
+  let observed = new Set<Element>()
   let frame = 0
   let disposed = false
   let discover = true
@@ -45,10 +45,9 @@ export function alignWallpaperHeaders(options: { image: { width: number; height:
       headers = [...document.querySelectorAll<HTMLElement>(wallpaperHeaders)]
       discover = false
     }
-    const live = new Set<HTMLElement>()
     const elements = new Set<Element>()
     const bounds = new Map<Element, DOMRect>()
-    const measurements: { element: HTMLElement; geometry: ReturnType<typeof wallpaperHeaderGeometry> }[] = []
+    const measurements = new Map<HTMLElement, ReturnType<typeof wallpaperHeaderGeometry>>()
     // Batch all measurements before writes so scrolling does not force a layout
     // separately for every expanded tool header.
     for (const element of headers) {
@@ -58,17 +57,16 @@ export function alignWallpaperHeaders(options: { image: { width: number; height:
       const parent = bounds.get(panel) ?? panel.getBoundingClientRect()
       bounds.set(panel, parent)
       if (!header.width || !header.height || !parent.width || !parent.height) continue
-      live.add(element)
       elements.add(panel)
       elements.add(element)
-      measurements.push({ element, geometry: wallpaperHeaderGeometry(parent, header, options.image, options.fit) })
+      measurements.set(element, wallpaperHeaderGeometry(parent, header, options.image, options.fit))
     }
     for (const [element, state] of saved) {
-      if (live.has(element)) continue
+      if (measurements.has(element)) continue
       restore(element, state)
       saved.delete(element)
     }
-    for (const { element, geometry } of measurements) {
+    for (const [element, geometry] of measurements) {
       if (!saved.has(element)) {
         saved.set(element, {
           attribute: element.getAttribute("data-wallpaper-backed"),
@@ -85,13 +83,12 @@ export function alignWallpaperHeaders(options: { image: { width: number; height:
     for (const element of observed) {
       if (elements.has(element)) continue
       resize.unobserve(element)
-      observed.delete(element)
     }
     for (const element of elements) {
       if (observed.has(element)) continue
       resize.observe(element)
-      observed.add(element)
     }
+    observed = elements
   }
   const mutation = new MutationObserver(() => {
     discover = true

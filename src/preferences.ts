@@ -98,10 +98,3 @@ export const StoredPreferences = Schema.Struct({
   imageName: recover(SavedPreferences.fields.imageName, undefined),
   strength: recover(SavedPreferences.fields.strength, undefined),
 }).pipe(Schema.decodeTo(Preferences))
-
-export function wallpaperAppearance(settings: Pick<WallpaperPreferences, "tint" | "brightness">) {
-  return {
-    tint: settings.tint,
-    brightness: settings.brightness,
-  }
-}
