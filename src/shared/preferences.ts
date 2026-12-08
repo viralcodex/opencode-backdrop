@@ -1,5 +1,5 @@
 import { Effect, Option, Schema, SchemaGetter } from "effect"
-import { StoredImage } from "./image"
+import { StoredImage } from "../renderer/image"
 
 export const appearanceControls = {
   tint: { min: 0, max: 100, initial: 80 },

@@ -1,7 +1,7 @@
 import { afterEach, expect, jest, test } from "bun:test"
 import { batch, createRoot, createSignal } from "solid-js"
 import { createStore } from "solid-js/store"
-import { initial } from "./preferences"
+import { initial } from "../shared/preferences"
 import { createWallpaperSlideshow } from "./slideshow"
 
 const choices = ["a", "b", "c"].map((id) => ({ id, title: id, version: "1" }))

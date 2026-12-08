@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto"
 import { createServer } from "node:http"
 import { pipeline } from "node:stream/promises"
 import { Schema } from "effect"
-import { ImageRequest } from "./contract"
+import { ImageRequest } from "../shared/contract"
 import type { createCatalog } from "./catalog"
 
 const htmlPolicy = "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'; sandbox allow-scripts"

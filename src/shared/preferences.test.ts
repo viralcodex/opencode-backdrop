@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { Schema } from "effect"
 import { Preferences, StoredPreferences, initial, slideshowControls } from "./preferences"
-import { wallpaperBackground } from "./style"
+import { wallpaperBackground } from "../renderer/style"
 
 test("starts with wallpaper off and no selection while retaining unknown selections from old saves", () => {
   expect(Schema.decodeUnknownSync(Preferences)(initial)).toMatchObject({ enabled: false, preset: "", images: [] })

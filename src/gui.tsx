@@ -1,30 +1,30 @@
 import { Command, Plugin, SettingsPage, Store, createKeyed } from "@opencode/plugin/gui"
 import { batch, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import { Schema } from "effect"
-import { wallpaperCommand } from "./command"
-import { Catalog } from "./contract"
-import { changeWallpaper, isLiveWallpaper, setWallpaperEnabled, wallpaperCatalog, wallpaperTitle, type WallpaperChoice } from "./model"
-import { appearanceKeys, StoredPreferences, initial, wallpaperFadeDuration } from "./preferences"
-import { createWallpaperImage, createWallpaperVisibility, type WallpaperReader } from "./render"
-import { imageError, thumbnailBlob } from "./image"
-import { createWallpaperErrorReporter } from "./errors"
-import { createThumbnailCache } from "./thumbnail-cache"
-import { alignWallpaperHeaders } from "./backdrop"
-import { createWallpaperStyles, wallpaperCanvasStyle, wallpaperVariableStyle } from "./style"
-import { WallpaperSettings } from "./settings"
-import { WallpaperPicker } from "./picker"
-import { createWallpaperSlideshow } from "./slideshow"
-import { createWallpaperMedia, videoThumbnailBlob } from "./media"
-import { createWallpaperVisibilityAnimation, fadeWallpaper, wallpaperTransitionStyle } from "./transition"
-import en from "./i18n/en"
-import css from "./settings.css?inline"
+import { wallpaperCommand } from "./renderer/command"
+import { Catalog } from "./shared/contract"
+import { changeWallpaper, isLiveWallpaper, setWallpaperEnabled, wallpaperCatalog, wallpaperTitle, type WallpaperChoice } from "./shared/model"
+import { appearanceKeys, StoredPreferences, initial, wallpaperFadeDuration } from "./shared/preferences"
+import { createWallpaperImage, createWallpaperVisibility, type WallpaperReader } from "./renderer/render"
+import { imageError, thumbnailBlob } from "./renderer/image"
+import { createWallpaperErrorReporter } from "./renderer/errors"
+import { createThumbnailCache } from "./renderer/thumbnail-cache"
+import { alignWallpaperHeaders } from "./renderer/backdrop"
+import { createWallpaperStyles, wallpaperCanvasStyle, wallpaperVariableStyle } from "./renderer/style"
+import { WallpaperSettings } from "./renderer/ui/settings"
+import { WallpaperPicker } from "./renderer/ui/picker"
+import { createWallpaperSlideshow } from "./renderer/slideshow"
+import { createWallpaperMedia, videoThumbnailBlob } from "./renderer/media"
+import { createWallpaperVisibilityAnimation, fadeWallpaper, wallpaperTransitionStyle } from "./renderer/transition"
+import en from "./shared/i18n/en"
+import css from "./renderer/ui/settings.css?inline"
 
 export default Plugin.define({
   stores: { preferences: Store.global(StoredPreferences, initial) },
   i18n: { en },
   async main(ctx) {
-    const { createCatalog, wallpaperFolder, wallpaperFolderLabel } = await import("./catalog")
-    const { createWallpaperMediaServer } = await import("./media-server")
+    const { createCatalog, wallpaperFolder, wallpaperFolderLabel } = await import("./main/catalog")
+    const { createWallpaperMediaServer } = await import("./main/media-server")
     ctx.signal.throwIfAborted()
     const folder = ctx.storage.store("folder", { schema: Schema.String, initial: "" })
     let catalog = createCatalog(wallpaperFolder(folder.value || (ctx.options.folder ?? ctx.options.folders)), changed)

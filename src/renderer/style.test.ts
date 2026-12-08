@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { initial } from "./preferences"
+import { initial } from "../shared/preferences"
 import { wallpaperPanels, wallpaperVariableStyle } from "./style"
 
 test("scopes wallpaper variables to panels and withdraws styles when disabled or unavailable", () => {

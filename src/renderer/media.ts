@@ -1,6 +1,6 @@
 import { createEffect, createMemo, on, onCleanup, type Accessor } from "solid-js"
 import { createStore } from "solid-js/store"
-import type { WallpaperChoice } from "./model"
+import type { WallpaperChoice } from "../shared/model"
 import type { WallpaperReader } from "./render"
 import { wallpaperPanels } from "./style"
 import { thumbnail } from "./image"
