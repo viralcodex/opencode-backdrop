@@ -1,95 +1,302 @@
-import { batch, createMemo, createSignal, createUniqueId, For, onMount, Show, type Accessor } from "solid-js"
+import {
+  batch,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  For,
+  onMount,
+  Show,
+  untrack,
+  type Accessor,
+  type JSX,
+} from "solid-js"
 import { usePlugin, type SelectOptions } from "@opencode/plugin/gui"
+import { createTranslator, type Translator } from "../../shared/i18n/en"
 import { WallpaperLiveIcon } from "./live-icon"
+import { matchesSubsequence } from "./picker-search"
 
-export function WallpaperPicker(props: {
+function isModifiedKey(event: KeyboardEvent): boolean {
+  return event.isComposing || event.altKey || event.ctrlKey || event.metaKey
+}
+
+function arrowStep(key: string): number {
+  if (key === "ArrowDown") {
+    return 1
+  }
+  if (key === "ArrowUp") {
+    return -1
+  }
+  return 0
+}
+
+function moveActiveRow(options: {
+  step: number
+  count: number
+  list: HTMLDivElement | undefined
+  setActive: (update: (index: number) => number) => void
+  activeRow: () => HTMLElement | null
+}): void {
+  const { step, count, list, setActive, activeRow } = options
+  setActive((index) => (index + step + count) % count)
+  const targetRow = activeRow()
+  targetRow?.scrollIntoView({ block: "nearest" })
+  if (list?.contains(document.activeElement)) {
+    targetRow?.focus()
+  }
+}
+
+function handlePickerNavigation(options: {
+  event: KeyboardEvent
+  search: HTMLInputElement | undefined
+  list: HTMLDivElement | undefined
+  rows: readonly { title: string; value: string }[]
+  active: Accessor<number>
+  setActive: (update: (index: number) => number) => void
+  activeRow: () => HTMLElement | null
+  onSelect: (choice: string) => void
+}): void {
+  const { event, search, list, rows, active, setActive, activeRow, onSelect } = options
+  if (isModifiedKey(event)) {
+    return
+  }
+  if (event.key === "Enter" && event.target === search) {
+    event.preventDefault()
+    const selected = rows[active()]
+    if (selected) {
+      onSelect(selected.value)
+    }
+    return
+  }
+  const step = arrowStep(event.key)
+  if (step === 0 || rows.length === 0) {
+    return
+  }
+  event.preventDefault()
+  moveActiveRow({ step, count: rows.length, list, setActive, activeRow })
+}
+
+function PickerFooter(props: {
+  enabled: boolean
+  hasOptions: boolean
+  t: Translator
+  onToggle(): void
+  onOpenSettings(): void
+}) {
+  const ctx = usePlugin()
+  return (
+    <div class="opencode-wallpaper-picker-footer">
+      <ctx.ui.Button
+        disabled={!props.enabled && !props.hasOptions}
+        onClick={() => {
+          props.onToggle()
+        }}
+      >
+        {props.t(props.enabled ? "picker.disable" : "picker.enable")}
+      </ctx.ui.Button>
+      <ctx.ui.Button
+        onClick={() => {
+          props.onOpenSettings()
+        }}
+      >
+        {props.t("picker.settings")}
+      </ctx.ui.Button>
+    </div>
+  )
+}
+
+function PickerOptionList(props: {
+  id: string
+  title: string
+  rows: readonly { title: string; value: string }[]
+  active: number
+  t: Translator
+  isLive: (choice: string) => boolean
+  onListRef: (element: HTMLDivElement) => void
+  onActivate: (index: number) => void
+  onSelect: (choice: string) => void
+}) {
+  return (
+    <div
+      ref={(element) => {
+        props.onListRef(element)
+      }}
+      id={`${props.id}-list`}
+      class="opencode-wallpaper-picker-list"
+      data-scrollable
+      role="listbox"
+      aria-label={props.title}
+    >
+      <For each={props.rows}>
+        {(option, index) => (
+          <button
+            id={`${props.id}-${index()}`}
+            type="button"
+            role="option"
+            class="opencode-wallpaper-picker-choice"
+            tabIndex={-1}
+            aria-selected={props.active === index()}
+            aria-label={option.title}
+            aria-description={props.isLive(option.value) ? props.t("image.live") : undefined}
+            onPointerMove={() => {
+              props.onActivate(index())
+            }}
+            onFocus={() => {
+              props.onActivate(index())
+            }}
+            onClick={() => {
+              props.onSelect(option.value)
+            }}
+          >
+            <span class="opencode-wallpaper-caption">
+              <span dir="auto">{option.title}</span>
+              <Show when={props.isLive(option.value)}>
+                <WallpaperLiveIcon label={props.t("image.live")} />
+              </Show>
+            </span>
+          </button>
+        )}
+      </For>
+      <Show when={props.rows.length === 0}>
+        <div role="status" class="opencode-wallpaper-picker-empty">
+          {props.t("picker.empty")}
+        </div>
+      </Show>
+    </div>
+  )
+}
+
+export interface WallpaperPickerProps {
   options: SelectOptions<string>
   enabled: Accessor<boolean>
   isLive: (choice: string) => boolean
   onToggle: (enabled: boolean) => void
   onSelect: (choice: string) => void
-}) {
-  const ctx = usePlugin()
-  const [query, setQuery] = createSignal("")
-  const [active, setActive] = createSignal(Math.max(0, props.options.options.findIndex((option) => option.value === props.options.current)))
-  const id = createUniqueId()
-  let search!: HTMLInputElement
-  let list!: HTMLDivElement
-  const rows = createMemo(() => {
-    const text = query().trim().toLocaleLowerCase()
-    if (!text) return props.options.options
-    return props.options.options.filter((option) => {
-      let matched = 0
-      for (const character of option.title.toLocaleLowerCase()) {
-        if (character === text[matched]) matched++
-      }
-      return matched === text.length
-    })
-  })
-  const row = () => document.getElementById(`${id}-${active()}`)
-  onMount(() => { search.focus(); row()?.scrollIntoView({ block: "nearest" }) })
+  onOpenSettings: () => void
+}
 
-  function navigate(event: KeyboardEvent) {
-    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
-    if (event.key === "Enter" && event.target === search) {
-      event.preventDefault()
-      const selected = rows()[active()]
-      if (selected) props.onSelect(selected.value)
-      return
+function PickerSearchInput(props: {
+  id: string
+  activeIndex: number
+  hasRows: boolean
+  placeholder: string | undefined
+  query: string
+  t: Translator
+  onInputRef(element: HTMLInputElement): void
+  onQueryChange(value: string): void
+}) {
+  return (
+    <input
+      ref={(element) => {
+        props.onInputRef(element)
+      }}
+      type="search"
+      role="combobox"
+      class="opencode-wallpaper-picker-search"
+      aria-label={props.t("picker.search")}
+      aria-controls={`${props.id}-list`}
+      aria-expanded={true}
+      aria-autocomplete="list"
+      aria-activedescendant={props.hasRows ? `${props.id}-${props.activeIndex}` : undefined}
+      placeholder={props.placeholder}
+      value={props.query}
+      onInput={(event) => {
+        props.onQueryChange(event.currentTarget.value)
+      }}
+    />
+  )
+}
+
+function createPickerState(options: Accessor<SelectOptions<string>>) {
+  const [query, setQuery] = createSignal("")
+  const initialIndex = untrack(() => {
+    const current = options()
+    return Math.max(0, current.options.findIndex((option) => option.value === current.current))
+  })
+  const [active, setActive] = createSignal(initialIndex)
+  const rows = createMemo(() => {
+    const needle = query().trim()
+    const all = options().options
+    return needle ? all.filter((option) => matchesSubsequence(option.title, needle)) : all
+  })
+  return { query, setQuery, active, setActive, rows }
+}
+
+export function WallpaperPicker(props: WallpaperPickerProps): JSX.Element {
+  const ctx = usePlugin()
+  const t = createTranslator(ctx)
+  const state = createPickerState(() => props.options)
+  const id = createUniqueId()
+  let search: HTMLInputElement | undefined
+  let list: HTMLDivElement | undefined
+
+  const activeRow = () => document.getElementById(`${id}-${state.active()}`)
+
+  onMount(() => {
+    search?.focus()
+    activeRow()?.scrollIntoView({ block: "nearest" })
+  })
+
+  const onQueryChange = (nextQuery: string) => {
+    batch(() => {
+      state.setQuery(nextQuery)
+      state.setActive(0)
+    })
+    if (list) {
+      list.scrollTop = 0
     }
-    if (!rows().length || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return
-    event.preventDefault()
-    setActive((index) => (index + (event.key === "ArrowDown" ? 1 : -1) + rows().length) % rows().length)
-    row()?.scrollIntoView({ block: "nearest" })
-    if (list.contains(document.activeElement)) row()?.focus()
   }
 
-  return <ctx.ui.Dialog title={props.options.title} size="large" footer={
-    <div class="opencode-wallpaper-picker-footer">
-      <ctx.ui.Button
-        disabled={!props.enabled() && !props.options.options.length}
-        onClick={() => props.onToggle(!props.enabled())}
-      >{ctx.t(props.enabled() ? "picker.disable" : "picker.enable")}</ctx.ui.Button>
-      <ctx.ui.Button onClick={() => props.onSelect("settings")}>{ctx.t("picker.settings")}</ctx.ui.Button>
-    </div>
-  }>
-    <div class="opencode-wallpaper-picker" onKeyDown={navigate}>
-      <input
-        ref={search}
-        type="search"
-        role="combobox"
-        class="opencode-wallpaper-picker-search"
-        aria-label={ctx.t("picker.search")}
-        aria-controls={`${id}-list`}
-        aria-expanded={true}
-        aria-autocomplete="list"
-        aria-activedescendant={rows().length ? `${id}-${active()}` : undefined}
-        placeholder={props.options.placeholder}
-        value={query()}
-        onInput={(event) => {
-          batch(() => { setQuery(event.currentTarget.value); setActive(0) })
-          list.scrollTop = 0
+  return (
+    <ctx.ui.Dialog
+      title={props.options.title}
+      size="large"
+      footer={
+        <PickerFooter
+          enabled={props.enabled()}
+          hasOptions={props.options.options.length > 0}
+          t={t}
+          onToggle={() => { props.onToggle(!props.enabled()) }}
+          onOpenSettings={() => { props.onOpenSettings() }}
+        />
+      }
+    >
+      <div
+        class="opencode-wallpaper-picker"
+        onKeyDown={(event) => {
+          handlePickerNavigation({
+            event,
+            search,
+            list,
+            rows: state.rows(),
+            active: state.active,
+            setActive: state.setActive,
+            activeRow,
+            onSelect: (choice) => { props.onSelect(choice) },
+          })
         }}
-      />
-      <div ref={list} id={`${id}-list`} class="opencode-wallpaper-picker-list" data-scrollable role="listbox" aria-label={props.options.title}>
-        <For each={rows()}>{(option, index) => <button
-          id={`${id}-${index()}`}
-          type="button"
-          role="option"
-          class="opencode-wallpaper-picker-choice"
-          tabIndex={-1}
-          aria-selected={active() === index()}
-          aria-label={option.title}
-          aria-description={props.isLive(option.value) ? ctx.t("image.live") : undefined}
-          onPointerMove={() => setActive(index())}
-          onFocus={() => setActive(index())}
-          onClick={() => props.onSelect(option.value)}
-        ><span class="opencode-wallpaper-caption">
-          <span dir="auto">{option.title}</span>
-          <Show when={props.isLive(option.value)}><WallpaperLiveIcon label={ctx.t("image.live")} /></Show>
-        </span></button>}</For>
-        <Show when={!rows().length}><div role="status" class="opencode-wallpaper-picker-empty">{ctx.t("palette.empty")}</div></Show>
+      >
+        <PickerSearchInput
+          id={id}
+          activeIndex={state.active()}
+          hasRows={state.rows().length > 0}
+          placeholder={props.options.placeholder}
+          query={state.query()}
+          t={t}
+          onInputRef={(element) => { search = element }}
+          onQueryChange={onQueryChange}
+        />
+        <PickerOptionList
+          id={id}
+          title={props.options.title}
+          rows={state.rows()}
+          active={state.active()}
+          t={t}
+          isLive={(choice) => props.isLive(choice)}
+          onListRef={(element) => { list = element }}
+          onActivate={(index) => { state.setActive(index) }}
+          onSelect={(choice) => { props.onSelect(choice) }}
+        />
       </div>
-    </div>
-  </ctx.ui.Dialog>
+    </ctx.ui.Dialog>
+  )
 }

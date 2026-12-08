@@ -1,15 +1,23 @@
-import { createMemo, createRenderEffect, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, type Accessor } from "solid-js"
-import { usePlugin } from "@opencode/plugin/gui"
-import type definition from "../../gui"
-import { canRemoveWallpaper, changeWallpaper, checkWallpaperDuplicate, filterWallpapers, isLiveWallpaper, removeWallpaper, wallpaperTitle, type WallpaperChoice, type WallpaperFilter } from "../../shared/model"
+import { createRenderEffect, createSignal, For, on, onCleanup, Show, type Accessor, type JSX } from "solid-js"
+import { usePlugin, type SetupContext } from "@opencode/plugin/gui"
+import type { WallpaperPluginDefinition } from "../../shared/definition"
+import { WallpaperGallery } from "./gallery"
+import { createTranslator, type Translator } from "../../shared/i18n/en"
 import { uploadImage } from "../image"
-import { appearanceControls, appearanceKeys, slideshowControls, type WallpaperTransition } from "../../shared/preferences"
-import type { ThumbnailCache } from "../thumbnail-cache"
-import { WallpaperThumbnail } from "./thumbnail"
-import { WallpaperLiveIcon } from "./live-icon"
+import {
+  changeWallpaper,
+  checkWallpaperDuplicate,
+  createUploadWallpaperId,
+  removeWallpaper,
+  type WallpaperChoice,
+} from "../../shared/model"
+import { appearanceControls, appearanceKeys, canAddUpload, maxUploadedImages } from "../../shared/preferences"
 import type { WallpaperReader } from "../render"
+import { WallpaperSlideshowSettings } from "./slideshow-settings"
+import type { ThumbnailCache } from "../thumbnail-cache"
+import { formatWallpaperError, WallpaperError } from "../../shared/wallpaper-error"
 
-export function WallpaperSettings(props: {
+export interface WallpaperSettingsProps {
   images: Accessor<readonly WallpaperChoice[]>
   selected: Accessor<WallpaperChoice | undefined>
   select: (choice: string) => void
@@ -18,289 +26,231 @@ export function WallpaperSettings(props: {
   read: WallpaperReader
   folder: Accessor<string>
   changeFolder: (folder: string, signal: AbortSignal) => Promise<boolean>
-}) {
-  const ctx = usePlugin<typeof definition>()
-  const settings = ctx.stores.preferences
-  const [request, setRequest] = createSignal<AbortController>()
-  const [folderRequest, setFolderRequest] = createSignal<AbortController>()
-  const [expanded, setExpanded] = createSignal(false)
-  const [columns, setColumns] = createSignal(1)
-  const [filter, setFilter] = createSignal<WallpaperFilter>("all")
-  const [hovered, setHovered] = createSignal<string>()
-  const [focused, setFocused] = createSignal<string>()
-  const preview = () => hovered() ?? focused()
-  const galleryId = createUniqueId()
-  let gallery!: HTMLDivElement
-  let fileInput!: HTMLInputElement
-  const limit = () => columns() * 2 - 1
-  const filtered = createMemo(() => filterWallpapers(props.images(), filter()))
-  const visibleImages = createMemo(() => expanded() ? filtered() : filtered().slice(0, limit()))
-  onMount(() => {
-    const measure = () => {
-      const tracks = getComputedStyle(gallery).gridTemplateColumns
-      setColumns(tracks === "none" ? 1 : tracks.trim().split(/\s+/).length)
-    }
-    const observer = new ResizeObserver(measure)
-    observer.observe(gallery)
-    measure()
-    onCleanup(() => observer.disconnect())
-  })
-  const cancelUpload = () => { request()?.abort(); setRequest(undefined) }
-  onCleanup(() => { cancelUpload(); folderRequest()?.abort() })
-  createRenderEffect(on(() => [settings.value.enabled, settings.value.preset], cancelUpload, { defer: true }))
+}
 
-  function select(choice: string) {
-    cancelUpload()
-    props.select(choice)
+function createUploadManager(options: {
+  ctx: SetupContext<WallpaperPluginDefinition>
+  t: Translator
+  images: Accessor<readonly WallpaperChoice[]>
+}) {
+  const { ctx, t, images } = options
+  const settings = ctx.stores.preferences
+  const [request, setRequest] = createSignal<AbortController | undefined>()
+
+  const cancel = () => {
+    request()?.abort()
+    setRequest(undefined)
   }
 
-  async function upload(file: File) {
-    cancelUpload()
+  onCleanup(cancel)
+  createRenderEffect(
+    on(
+      () => [settings.value.enabled, settings.value.preset] as const,
+      cancel,
+      { defer: true },
+    ),
+  )
+
+  async function upload(file: File): Promise<void> {
+    cancel()
     const controller = new AbortController()
     setRequest(controller)
     const signal = AbortSignal.any([controller.signal, ctx.signal])
     try {
-      checkWallpaperDuplicate({ name: file.name }, settings.value, props.images())
+      if (settings.value.images.length >= maxUploadedImages) {
+        throw new WallpaperError("image.uploadLimitError")
+      }
+      checkWallpaperDuplicate({ name: file.name }, settings.value, images())
       const source = await uploadImage(file, signal)
-      if (signal.aborted) return
-      checkWallpaperDuplicate({ name: file.name, image: source }, settings.value, props.images())
+      if (signal.aborted) {
+        return
+      }
+      // Recheck capacity and duplicates at commit time in case another window modified preferences.
+      if (!canAddUpload(settings.value.images, source)) {
+        throw new WallpaperError("image.uploadLimitError")
+      }
+      checkWallpaperDuplicate({ name: file.name, image: source }, settings.value, images())
+      if (request() === controller) {
+        setRequest(undefined)
+      }
       settings.update((draft) => {
-        const id = `upload:${crypto.randomUUID()}`
+        const id = createUploadWallpaperId(crypto.randomUUID())
         draft.images.push({ id, name: file.name, image: source })
         changeWallpaper(draft, id)
       })
     } catch (error) {
-      if (signal.aborted) return
-      const message = error instanceof Error && error.message.startsWith("image.") ? ctx.t(error.message) : ctx.t("image.readError")
-      ctx.toast.show({ variant: "error", title: ctx.t("title"), description: message })
+      if (!signal.aborted) {
+        ctx.toast.show({ variant: "error", title: t("title"), description: formatWallpaperError(error, t) })
+      }
     } finally {
-      if (request() === controller) setRequest(undefined)
+      if (request() === controller) {
+        setRequest(undefined)
+      }
     }
   }
 
-  async function chooseFolder() {
-    if (!ctx.desktop || folderRequest()) return
+  return {
+    busy: () => Boolean(request()),
+    cancel,
+    upload,
+  }
+}
+
+function createFolderPicker(options: {
+  ctx: SetupContext<WallpaperPluginDefinition>
+  t: Translator
+  cancelUpload: () => void
+  changeFolder: (folder: string, signal: AbortSignal) => Promise<boolean>
+}) {
+  const { ctx, t, cancelUpload, changeFolder } = options
+  const [request, setRequest] = createSignal<AbortController | undefined>()
+
+  onCleanup(() => {
+    request()?.abort()
+  })
+
+  async function choose(): Promise<void> {
+    if (!ctx.desktop || request()) {
+      return
+    }
     const controller = new AbortController()
-    setFolderRequest(controller)
+    setRequest(controller)
     const signal = AbortSignal.any([controller.signal, ctx.signal])
     try {
-      const [folder] = await ctx.desktop.pick({ directory: true, title: ctx.t("folders.choose") })
-      if (!folder || signal.aborted) return
+      const [folder] = await ctx.desktop.pick({ directory: true, title: t("folders.choose") })
+      if (!folder || signal.aborted) {
+        return
+      }
       cancelUpload()
-      await props.changeFolder(folder, signal)
+      await changeFolder(folder, signal)
     } catch (error) {
-      if (!signal.aborted) ctx.toast.show({ variant: "error", title: ctx.t("folders.changeError"), description: String(error) })
+      if (!signal.aborted) {
+        ctx.toast.show({
+          variant: "error",
+          title: t("folders.changeError"),
+          description: formatWallpaperError(error, t, "folders.changeError"),
+        })
+      }
     } finally {
-      if (folderRequest() === controller) setFolderRequest(undefined)
+      if (request() === controller) {
+        setRequest(undefined)
+      }
     }
   }
 
+  return {
+    busy: () => Boolean(request()),
+    choose,
+  }
+}
+
+function WallpaperAppearanceRows(props: { t: Translator }) {
+  const ctx = usePlugin<WallpaperPluginDefinition>()
+  const settings = ctx.stores.preferences
   return (
-    <ctx.ui.SettingsLayout title={ctx.t("title")} description={ctx.t("description")}>
+    <For each={appearanceKeys}>
+      {(key) => (
+        <ctx.ui.SettingsRow
+          id={`wallpaper-${key}`}
+          title={props.t(`${key}.title`)}
+          description={props.t(`${key}.description`)}
+        >
+          <label class="opencode-wallpaper-range">
+            <input
+              type="range"
+              min={appearanceControls[key].min}
+              max={appearanceControls[key].max}
+              step="1"
+              value={settings.value[key]}
+              aria-label={props.t(`${key}.title`)}
+              onInput={(event) => {
+                const nextValue = event.currentTarget.valueAsNumber
+                settings.update((draft) => {
+                  draft[key] = nextValue
+                })
+              }}
+            />
+            <output>{settings.value[key]}%</output>
+          </label>
+        </ctx.ui.SettingsRow>
+      )}
+    </For>
+  )
+}
+
+export function WallpaperSettings(props: WallpaperSettingsProps): JSX.Element {
+  const ctx = usePlugin<WallpaperPluginDefinition>()
+  const t = createTranslator(ctx)
+  const settings = ctx.stores.preferences
+  const uploader = createUploadManager({ ctx, t, images: () => props.images() })
+  const folderPicker = createFolderPicker({
+    ctx,
+    t,
+    cancelUpload: uploader.cancel,
+    changeFolder: (folder, signal) => props.changeFolder(folder, signal),
+  })
+
+  return (
+    <ctx.ui.SettingsLayout title={t("title")} description={t("description")}>
       <div class="opencode-wallpaper-settings">
         <ctx.ui.SettingsSection>
-          <ctx.ui.SettingsRow
-            id="wallpaper-enabled"
-            title={ctx.t("enabled.title")}
-          >
+          <ctx.ui.SettingsRow id="wallpaper-enabled" title={t("enabled.title")}>
             <ctx.ui.Switch
-              label={ctx.t("enabled.title")}
+              label={t("enabled.title")}
               hideLabel
               checked={settings.value.enabled}
-              disabled={!settings.value.enabled && !props.images().length}
-              onChange={(value) => { cancelUpload(); props.setEnabled(value) }}
+              disabled={!settings.value.enabled && props.images().length === 0}
+              onChange={(value) => {
+                uploader.cancel()
+                props.setEnabled(value)
+              }}
             />
           </ctx.ui.SettingsRow>
           <Show when={ctx.desktop}>
             <ctx.ui.SettingsRow
               id="wallpaper-folders"
-              title={ctx.t("folders.title")}
+              title={t("folders.title")}
               description={
                 <div class="opencode-wallpaper-folder">
-                  <span>{ctx.t("folders.description")}</span>
+                  <span>{t("folders.description")}</span>
                   <code>{props.folder()}</code>
                 </div>
               }
             >
-              <ctx.ui.Button busy={!!folderRequest()} disabled={!!folderRequest()} onClick={() => { void chooseFolder() }}>
-                {ctx.t("folders.choose")}
+              <ctx.ui.Button
+                busy={folderPicker.busy()}
+                disabled={folderPicker.busy()}
+                onClick={() => {
+                  void folderPicker.choose()
+                }}
+              >
+                {t("folders.choose")}
               </ctx.ui.Button>
             </ctx.ui.SettingsRow>
           </Show>
-          <ctx.ui.SettingsRow id="wallpaper-preset" title={
-            <div class="opencode-wallpaper-gallery-heading">
-              <span>{ctx.t("preset.title")}</span>
-              <div class="opencode-wallpaper-gallery-controls">
-                <ctx.ui.Select<WallpaperFilter>
-                  label={ctx.t("gallery.filter")}
-                  value={filter()}
-                  options={(["all", "static", "live"] as const).map((value) => ({ value, label: ctx.t(`gallery.${value}`) }))}
-                  onChange={(value) => { setHovered(undefined); setFocused(undefined); setExpanded(false); setFilter(value) }}
-                />
-                <ctx.ui.Select<"cover" | "contain">
-                  label={ctx.t("fit.title")}
-                  value={settings.value.fit}
-                  options={(["cover", "contain"] as const).map((value) => ({ value, label: ctx.t(`fit.${value}`) }))}
-                  onChange={(value) => settings.update((draft) => { draft.fit = value })}
-                />
-              </div>
-            </div>
-          }>
-            <div class="opencode-wallpaper-gallery-section">
-              <div ref={gallery} id={galleryId} class="opencode-wallpaper-gallery">
-                <For each={visibleImages()}>
-                  {(preset) => (
-                    <div class="opencode-wallpaper-tile">
-                      <button
-                        type="button"
-                        class="opencode-wallpaper-choice"
-                        aria-label={wallpaperTitle(preset, ctx.t)}
-                        aria-description={isLiveWallpaper(preset) ? ctx.t("image.live") : undefined}
-                        aria-pressed={props.selected()?.id === preset.id}
-                        onPointerEnter={(event) => { if (event.pointerType !== "touch" && isLiveWallpaper(preset)) setHovered(preset.id) }}
-                        onPointerLeave={() => { if (hovered() === preset.id) setHovered(undefined) }}
-                        onFocus={(event) => { if (event.currentTarget.matches(":focus-visible") && isLiveWallpaper(preset)) setFocused(preset.id) }}
-                        onBlur={() => { if (focused() === preset.id) setFocused(undefined) }}
-                        onClick={() => select(preset.id)}
-                      >
-                        <WallpaperThumbnail choice={preset} cache={props.thumbnails} t={ctx.t} preview={preview() === preset.id} read={props.read} />
-                        <span class="opencode-wallpaper-caption">
-                          <span>{wallpaperTitle(preset, ctx.t)}</span>
-                          <Show when={isLiveWallpaper(preset)}>
-                            <WallpaperLiveIcon label={ctx.t("image.live")} />
-                          </Show>
-                        </span>
-                      </button>
-                      <Show when={canRemoveWallpaper(preset)}>
-                        <button
-                          type="button"
-                          class="opencode-wallpaper-remove"
-                          aria-label={`${ctx.t("image.remove")}: ${wallpaperTitle(preset, ctx.t)}`}
-                          title={`${ctx.t("image.remove")}: ${wallpaperTitle(preset, ctx.t)}`}
-                          onClick={() => {
-                            cancelUpload()
-                            settings.update((draft) => { removeWallpaper(draft, preset, props.images()) })
-                          }}
-                        >
-                          X
-                        </button>
-                      </Show>
-                    </div>
-                  )}
-                </For>
-                <button
-                  type="button"
-                  class="opencode-wallpaper-add"
-                  aria-label={ctx.t(request() ? "image.loading" : "image.choose")}
-                  aria-busy={!!request()}
-                  disabled={!!request()}
-                  onClick={() => fileInput.click()}
-                >
-                  <span class="opencode-wallpaper-add-icon" aria-hidden="true">+</span>
-                </button>
-              </div>
-              <Show when={!filtered().length}><p class="opencode-wallpaper-gallery-empty">{ctx.t("gallery.empty")}</p></Show>
-              <Show when={expanded() || filtered().length > limit()}>
-                <div class="opencode-wallpaper-gallery-toggle">
-                  <button
-                    type="button"
-                    class="opencode-wallpaper-gallery-toggle-button"
-                    aria-expanded={expanded()}
-                    aria-controls={galleryId}
-                    onClick={() => setExpanded((value) => !value)}
-                  >{ctx.t(expanded() ? "gallery.showLess" : "gallery.showMore")}</button>
-                </div>
-              </Show>
-            </div>
-            <input
-              ref={fileInput}
-              class="opencode-wallpaper-file-input"
-              type="file"
-              hidden
-              accept="image/png,image/jpeg,image/webp,image/gif,image/apng"
-              aria-label={ctx.t("image.choose")}
-              disabled={!!request()}
-              onChange={(event) => {
-                const file = event.currentTarget.files?.[0]
-                event.currentTarget.value = ""
-                if (file) void upload(file)
-              }}
-            />
-          </ctx.ui.SettingsRow>
-          <div class="opencode-wallpaper-slideshow" role="group" aria-label={ctx.t("slideshow.title")}>
-            <ctx.ui.SettingsRow
-              id="wallpaper-slideshow"
-              title={ctx.t("slideshow.title")}
-              description={ctx.t("slideshow.description")}
-            >
-              <ctx.ui.Switch
-                label={ctx.t("slideshow.title")}
-                hideLabel
-                checked={!!settings.value.slideshow}
-                disabled={!settings.value.slideshow && props.images().length < 2}
-                onChange={(value) => settings.update((draft) => { draft.slideshow = value })}
-              />
-            </ctx.ui.SettingsRow>
-            <Show when={settings.value.slideshow}>
-              <div class="opencode-wallpaper-slideshow-options">
-                <ctx.ui.SettingsRow
-                  id="wallpaper-transition"
-                  title={ctx.t("transition.title")}
-                  description={ctx.t("transition.description")}
-                >
-                  <ctx.ui.Select<WallpaperTransition>
-                    label={ctx.t("transition.title")}
-                    value={settings.value.transition}
-                    options={(["none", "fade"] as const).map((value) => ({ value, label: ctx.t(`transition.${value}`) }))}
-                    onChange={(value) => settings.update((draft) => { draft.transition = value })}
-                  />
-                </ctx.ui.SettingsRow>
-                <ctx.ui.SettingsRow
-                  id="wallpaper-duration"
-                  title={ctx.t("duration.title")}
-                  description={ctx.t("duration.description")}
-                >
-                  <label class="opencode-wallpaper-duration">
-                    <input
-                      type="number"
-                      min={slideshowControls.min}
-                      max={slideshowControls.max}
-                      step="1"
-                      value={settings.value.duration}
-                      aria-label={ctx.t("duration.title")}
-                      onChange={(event) => {
-                        const input = event.currentTarget
-                        const value = input.valueAsNumber
-                        if (Number.isInteger(value) && value >= slideshowControls.min && value <= slideshowControls.max) {
-                          settings.update((draft) => { draft.duration = value })
-                        } else input.value = String(settings.value.duration)
-                      }}
-                    />
-                  </label>
-                </ctx.ui.SettingsRow>
-              </div>
-            </Show>
-          </div>
-          <For each={appearanceKeys}>
-            {(key) => <ctx.ui.SettingsRow
-              id={`wallpaper-${key}`}
-              title={ctx.t(`${key}.title`)}
-              description={ctx.t(`${key}.description`)}
-            >
-              <label class="opencode-wallpaper-range">
-                <input
-                  type="range"
-                  min={appearanceControls[key].min}
-                  max={appearanceControls[key].max}
-                  step="1"
-                  value={settings.value[key]}
-                  aria-label={ctx.t(`${key}.title`)}
-                  onInput={(event) => settings.update((draft) => { draft[key] = event.currentTarget.valueAsNumber })}
-                />
-                <output>{settings.value[key]}%</output>
-              </label>
-            </ctx.ui.SettingsRow>}
-          </For>
+          <WallpaperGallery
+            images={props.images}
+            selected={props.selected}
+            thumbnails={props.thumbnails}
+            read={props.read}
+            uploading={uploader.busy}
+            onSelect={(choice) => {
+              uploader.cancel()
+              props.select(choice)
+            }}
+            onRemove={(choice) => {
+              uploader.cancel()
+              const currentImages = props.images()
+              settings.update((draft) => {
+                removeWallpaper(draft, choice, currentImages)
+              })
+            }}
+            onUpload={(file) => {
+              void uploader.upload(file)
+            }}
+          />
+          <WallpaperSlideshowSettings imageCount={() => props.images().length} />
+          <WallpaperAppearanceRows t={t} />
         </ctx.ui.SettingsSection>
       </div>
     </ctx.ui.SettingsLayout>
