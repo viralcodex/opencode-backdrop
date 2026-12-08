@@ -1,10 +1,10 @@
-import { Command, Plugin, SettingsPage, Store, createKeyed } from "@opencode/plugin/gui"
+import { Command, Plugin, SettingsPage, createKeyed } from "@opencode/plugin/gui"
 import { batch, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
-import { Schema } from "effect"
 import { wallpaperCommand } from "./renderer/command"
 import { Catalog } from "./shared/contract"
+import { wallpaperPlugin } from "./shared/definition"
 import { changeWallpaper, isLiveWallpaper, setWallpaperEnabled, wallpaperCatalog, wallpaperTitle, type WallpaperChoice } from "./shared/model"
-import { appearanceKeys, StoredPreferences, initial, wallpaperFadeDuration } from "./shared/preferences"
+import { appearanceKeys, wallpaperFadeDuration } from "./shared/preferences"
 import { createWallpaperImage, createWallpaperVisibility, type WallpaperReader } from "./renderer/render"
 import { imageError, thumbnailBlob } from "./renderer/image"
 import { createWallpaperErrorReporter } from "./renderer/errors"
@@ -16,56 +16,13 @@ import { WallpaperPicker } from "./renderer/ui/picker"
 import { createWallpaperSlideshow } from "./renderer/slideshow"
 import { createWallpaperMedia, videoThumbnailBlob } from "./renderer/media"
 import { createWallpaperVisibilityAnimation, fadeWallpaper, wallpaperTransitionStyle } from "./renderer/transition"
-import en from "./shared/i18n/en"
 import css from "./renderer/ui/settings.css?inline"
 
 export default Plugin.define({
-  stores: { preferences: Store.global(StoredPreferences, initial) },
-  i18n: { en },
+  ...wallpaperPlugin,
   async main(ctx) {
-    const { createCatalog, wallpaperFolder, wallpaperFolderLabel } = await import("./main/catalog")
-    const { createWallpaperMediaServer } = await import("./main/media-server")
-    ctx.signal.throwIfAborted()
-    const folder = ctx.storage.store("folder", { schema: Schema.String, initial: "" })
-    let catalog = createCatalog(wallpaperFolder(folder.value || (ctx.options.folder ?? ctx.options.folders)), changed)
-    ctx.onCleanup(() => catalog.dispose())
-    const media = await createWallpaperMediaServer((request) => catalog.openMedia(request))
-    ctx.onCleanup(media.dispose)
-    ctx.signal.throwIfAborted()
-    let lastError = ""
-    const state = () => {
-      const value = catalog.state()
-      return { ...value, folderLabel: wallpaperFolderLabel(value.folder) }
-    }
-    function changed() {
-      const error = state().error
-      if (error && error !== lastError) ctx.log.write("error", "wallpaper folder scan failed", { error })
-      lastError = error
-      provider.changed()
-    }
-    const provider = ctx.provide(Catalog, {
-      state,
-      refresh: () => catalog.refresh(),
-      async setFolder(value, caller) {
-        caller.signal.throwIfAborted()
-        ctx.signal.throwIfAborted()
-        const selected = wallpaperFolder(value)
-        folder.set(selected)
-        catalog.dispose()
-        catalog = createCatalog(selected, changed)
-        changed()
-        return catalog.refresh()
-      },
-      async read(request, caller) {
-        return catalog.read(request, AbortSignal.any([caller.signal, ctx.signal]))
-      },
-      async source(request, caller) {
-        caller.signal.throwIfAborted()
-        ctx.signal.throwIfAborted()
-        return media.source(request)
-      },
-    })
-    await catalog.refresh()
+    const { setupMain } = await import("./main/index")
+    await setupMain(ctx)
   },
   setup(ctx) {
     const catalog = ctx.desktop ? ctx.main(Catalog) : undefined
