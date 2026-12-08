@@ -6,16 +6,16 @@ import { pathToFileURL, fileURLToPath } from "node:url"
 import { build } from "vite"
 import solid from "vite-plugin-solid"
 import { chromium } from "playwright-core"
-import { createCatalog } from "../src/catalog"
-import { createWallpaperMediaServer } from "../src/media-server"
+import { createCatalog } from "../src/main/catalog"
+import { createWallpaperMediaServer } from "../src/main/media-server"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 const entry = path.join(root, "script/virtual-style-test.tsx")
 const guiCode = await Bun.file(path.join(root, "dist/gui-experimental.cjs")).text()
 const source = `
-import { initial } from ${JSON.stringify(path.join(root, "src/preferences.ts"))}
-import { WallpaperPreview } from ${JSON.stringify(path.join(root, "src/preview.tsx"))}
-import { createWallpaperMedia, videoThumbnailBlob } from ${JSON.stringify(path.join(root, "src/media.ts"))}
+import { initial } from ${JSON.stringify(path.join(root, "src/shared/preferences.ts"))}
+import { WallpaperPreview } from ${JSON.stringify(path.join(root, "src/renderer/ui/preview.tsx"))}
+import { createWallpaperMedia, videoThumbnailBlob } from ${JSON.stringify(path.join(root, "src/renderer/media.ts"))}
 import { createSignal, Show, createRoot, getOwner, runWithOwner } from 'solid-js'
 import { render } from 'solid-js/web'
 import { createStore, produce } from 'solid-js/store'

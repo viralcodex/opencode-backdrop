@@ -1,6 +1,6 @@
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js"
-import { selectedWallpaper, type WallpaperChoice } from "./model"
-import type { WallpaperPreferences } from "./preferences"
+import { selectedWallpaper, type WallpaperChoice } from "../shared/model"
+import type { WallpaperPreferences } from "../shared/preferences"
 
 export function nextWallpaper(current: string, images: readonly WallpaperChoice[]) {
   if (!images.length) return undefined

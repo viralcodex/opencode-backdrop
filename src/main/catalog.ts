@@ -3,8 +3,8 @@ import { open, readdir, realpath, stat } from "node:fs/promises"
 import path from "node:path"
 import { homedir } from "node:os"
 import { Effect, Schema, Semaphore } from "effect"
-import { Catalog, ImageRequest, maxImageBytes, maxVideoBytes, type Wallpaper } from "./contract"
-import { animatedImage } from "./image"
+import { Catalog, ImageRequest, maxImageBytes, maxVideoBytes, type Wallpaper } from "../shared/contract"
+import { animatedImage } from "../renderer/image"
 
 const formats: Readonly<Record<string, string>> = {
   ".png": "image/png",

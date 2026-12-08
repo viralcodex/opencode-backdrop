@@ -1,6 +1,6 @@
 import { Effect, Semaphore } from "effect"
 import type { ThumbnailBlob } from "./image"
-import { sameWallpaper, type WallpaperChoice } from "./model"
+import { sameWallpaper, type WallpaperChoice } from "../shared/model"
 
 type Thumbnail = { url: string; width: number; height: number }
 export type ThumbnailLease = { value?: Thumbnail; ready: Promise<Thumbnail>; release: () => void }

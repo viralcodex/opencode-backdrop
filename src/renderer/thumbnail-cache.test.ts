@@ -2,7 +2,7 @@ import { afterEach, expect, mock, spyOn, test } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
 import { createThumbnailCache } from "./thumbnail-cache"
 import type { ThumbnailBlob } from "./image"
-import type { WallpaperChoice } from "./model"
+import type { WallpaperChoice } from "../shared/model"
 import { createWallpaperThumbnail } from "./render"
 
 const file = { id: "file:example.png", title: "example", version: "1" }

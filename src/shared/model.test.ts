@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import type { Mutable, SelectOptions } from "@opencode/plugin/gui"
 import { Schema } from "effect"
-import { wallpaperCommand } from "./command"
+import { wallpaperCommand } from "../renderer/command"
 import { canRemoveWallpaper, changeWallpaper, checkWallpaperDuplicate, filterWallpapers, removeWallpaper, sameWallpaper, selectedWallpaper, setWallpaperEnabled, wallpaperCatalog, wallpaperTitle, type WallpaperChoice } from "./model"
-import { animatedImage } from "./image"
+import { animatedImage } from "../renderer/image"
 import { Preferences, initial } from "./preferences"
 
 const customImage = "data:image/png;base64,aGVsbG8="

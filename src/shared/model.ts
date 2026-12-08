@@ -1,5 +1,5 @@
 import type { Wallpaper } from "./contract"
-import { animatedImage, imageBytes } from "./image"
+import { animatedImage, imageBytes } from "../renderer/image"
 import { initial, type UploadedWallpaper, type WallpaperPreferences } from "./preferences"
 
 export type WallpaperChoice = typeof Wallpaper.Type & { readonly image?: string }

@@ -1,5 +1,5 @@
 import type { Command, Context, SelectOptions } from "@opencode/plugin/gui"
-import { wallpaperTitle, type WallpaperChoice } from "./model"
+import { wallpaperTitle, type WallpaperChoice } from "../shared/model"
 
 export function wallpaperCommand(
   ctx: Pick<Context, "t" | "signal"> & {

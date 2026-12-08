@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 const bundle = await Bun.build({
-  entrypoints: [fileURLToPath(new URL("../src/catalog.ts", import.meta.url))],
+  entrypoints: [fileURLToPath(new URL("../src/main/catalog.ts", import.meta.url))],
   target: "node",
   packages: "external",
   format: "esm",

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { createCatalog } from "./catalog"
 import { createWallpaperMediaServer } from "./media-server"
-import { StoredImage, wallpaperBlob } from "./image"
+import { StoredImage, wallpaperBlob } from "../renderer/image"
 import { Schema } from "effect"
 
 const directories: string[] = []

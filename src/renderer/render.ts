@@ -1,9 +1,9 @@
 import { batch, createEffect, createMemo, createRenderEffect, createSignal, on, onCleanup, untrack, type Accessor } from "solid-js"
 import { createStore } from "solid-js/store"
 import { decodeWallpaper, wallpaperBlob } from "./image"
-import { sameWallpaper, type WallpaperChoice } from "./model"
+import { sameWallpaper, type WallpaperChoice } from "../shared/model"
 import type { ThumbnailCache, ThumbnailLease } from "./thumbnail-cache"
-import { wallpaperFadeDuration } from "./preferences"
+import { wallpaperFadeDuration } from "../shared/preferences"
 
 export type WallpaperReader = (image: WallpaperChoice, signal: AbortSignal) => Promise<string>
 

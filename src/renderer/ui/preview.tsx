@@ -1,8 +1,8 @@
 import { createEffect, createSignal, on, onCleanup } from "solid-js"
-import { wallpaperBlob } from "./image"
-import { wallpaperMediaElement } from "./media"
-import type { WallpaperChoice } from "./model"
-import type { WallpaperReader } from "./render"
+import { wallpaperBlob } from "../image"
+import { wallpaperMediaElement } from "../media"
+import type { WallpaperChoice } from "../../shared/model"
+import type { WallpaperReader } from "../render"
 
 export function WallpaperPreview(props: { choice: WallpaperChoice; read: WallpaperReader }) {
   const [element, setElement] = createSignal<HTMLImageElement | HTMLVideoElement | HTMLIFrameElement>()

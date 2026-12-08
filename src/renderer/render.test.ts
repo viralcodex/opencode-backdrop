@@ -1,6 +1,6 @@
 import { afterEach, expect, jest, mock, spyOn, test } from "bun:test"
 import { batch, createMemo, createRoot, createSignal } from "solid-js"
-import type { WallpaperChoice } from "./model"
+import type { WallpaperChoice } from "../shared/model"
 import { createWallpaperImage, createWallpaperVisibility } from "./render"
 
 const data = "data:image/png;base64,YWJj"

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { Schema } from "effect"
 import { checkImage, wallpaperBlob } from "./image"
-import { Preferences, initial } from "./preferences"
+import { Preferences, initial } from "../shared/preferences"
 import { wallpaperVariableStyle } from "./style"
 
 describe("local wallpaper images", () => {

@@ -5,8 +5,8 @@ import { mkdir, mkdtemp, realpath, rm, symlink, truncate } from "node:fs/promise
 import os from "node:os"
 import path from "node:path"
 import { createCatalog, wallpaperFolder, wallpaperFolderLabel } from "./catalog"
-import { selectedWallpaper, wallpaperCatalog } from "./model"
-import { initial } from "./preferences"
+import { selectedWallpaper, wallpaperCatalog } from "../shared/model"
+import { initial } from "../shared/preferences"
 
 const directories: string[] = []
 const catalogs: ReturnType<typeof createCatalog>[] = []

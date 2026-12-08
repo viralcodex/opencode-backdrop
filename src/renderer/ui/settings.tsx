@@ -1,13 +1,13 @@
 import { createMemo, createRenderEffect, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, type Accessor } from "solid-js"
 import { usePlugin } from "@opencode/plugin/gui"
-import type definition from "./gui"
-import { canRemoveWallpaper, changeWallpaper, checkWallpaperDuplicate, filterWallpapers, isLiveWallpaper, removeWallpaper, wallpaperTitle, type WallpaperChoice, type WallpaperFilter } from "./model"
-import { uploadImage } from "./image"
-import { appearanceControls, appearanceKeys, slideshowControls, type WallpaperTransition } from "./preferences"
-import type { ThumbnailCache } from "./thumbnail-cache"
+import type definition from "../../gui"
+import { canRemoveWallpaper, changeWallpaper, checkWallpaperDuplicate, filterWallpapers, isLiveWallpaper, removeWallpaper, wallpaperTitle, type WallpaperChoice, type WallpaperFilter } from "../../shared/model"
+import { uploadImage } from "../image"
+import { appearanceControls, appearanceKeys, slideshowControls, type WallpaperTransition } from "../../shared/preferences"
+import type { ThumbnailCache } from "../thumbnail-cache"
 import { WallpaperThumbnail } from "./thumbnail"
 import { WallpaperLiveIcon } from "./live-icon"
-import type { WallpaperReader } from "./render"
+import type { WallpaperReader } from "../render"
 
 export function WallpaperSettings(props: {
   images: Accessor<readonly WallpaperChoice[]>

@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { maxImageBytes } from "./contract"
+import { maxImageBytes } from "../shared/contract"
 
 const base64 = /^[A-Za-z0-9+/]+={0,2}$/
 const rasterTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "image/apng"])

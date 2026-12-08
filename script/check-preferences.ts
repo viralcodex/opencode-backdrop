@@ -13,7 +13,7 @@ const entry = path.join(root, "script/virtual-preference-test.ts")
 const source = `
 import { Persistence } from ${JSON.stringify(host)}
 import { Schema } from 'effect'
-import { Preferences, StoredPreferences, initial } from ${JSON.stringify(path.join(root, "src/preferences.ts"))}
+import { Preferences, StoredPreferences, initial } from ${JSON.stringify(path.join(root, "src/shared/preferences.ts"))}
 import assert from 'node:assert/strict'
 
 const image = 'data:image/png;base64,YWJj'

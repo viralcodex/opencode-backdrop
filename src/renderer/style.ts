@@ -1,4 +1,4 @@
-import type { WallpaperPreferences } from "./preferences"
+import type { WallpaperPreferences } from "../shared/preferences"
 
 export function createWallpaperStyles(settings: string, canvas: string) {
   const [settingsStyle, canvasStyle, imageStyle] = ["settings", "canvas", "image"].map((kind) => {
