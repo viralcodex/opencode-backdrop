@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { matchesSubsequence } from "./picker"
+import { matchesSubsequence } from "./picker-search"
 
 test("matches picker queries as trimmed case-insensitive subsequences including emoji and Unicode normalization", () => {
   expect(matchesSubsequence("Koi Pond", "")).toBe(true)
