@@ -1,293 +1,382 @@
-import { watch, type FSWatcher } from "node:fs"
-import { open, readdir, realpath, stat } from "node:fs/promises"
+import { open, realpath, type FileHandle } from "node:fs/promises"
 import path from "node:path"
 import { homedir } from "node:os"
-import { Effect, Schema, Semaphore } from "effect"
-import { Catalog, ImageRequest, maxImageBytes, maxVideoBytes, type Wallpaper } from "../shared/contract"
-import { animatedImage } from "../renderer/image"
+import { Schema } from "effect"
+import type { Catalog, ImageRequest, Wallpaper } from "../shared/contract"
+import {
+  fileStamp,
+  requireFileSize,
+  scanWallpaperFolder,
+  type CachedWallpaperEntry,
+  type ScanLimits,
+} from "./catalog-scan"
+import { createFolderWatcher } from "./catalog-watch"
+import { createConcurrencyLimiter } from "../shared/limiter"
+import { mediaTypeForPath } from "../shared/media-types"
+import { abortReason, WallpaperError } from "../shared/wallpaper-error"
 
-const formats: Readonly<Record<string, string>> = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".webp": "image/webp",
-  ".svg": "image/svg+xml",
-  ".gif": "image/gif",
-  ".apng": "image/apng",
-  ".mp4": "video/mp4",
-  ".webm": "video/webm",
-  ".html": "text/html",
-  ".htm": "text/html",
+export type OpenedWallpaperMedia = {
+  file: FileHandle
+  size: number
+  type: string
+  version: string
 }
-const missing = Schema.is(Schema.Struct({ code: Schema.Literal("ENOENT") }))
-const posterFile = /\.poster\.(?:png|jpe?g|webp)$/i
-const posterExtensions = [".png", ".jpg", ".jpeg", ".webp"]
 
-export function wallpaperFolder(options: unknown) {
-  const configured = Schema.decodeUnknownSync(Schema.optional(Schema.Union([
+export interface CatalogOptions {
+  limits?: ScanLimits
+}
+
+export interface WallpaperCatalog {
+  state(): typeof Catalog.spec.state.Type
+  refresh(): Promise<boolean>
+  read(request: typeof ImageRequest.Type, signal?: AbortSignal): Promise<string>
+  openMedia(request: typeof ImageRequest.Type, signal?: AbortSignal): Promise<OpenedWallpaperMedia>
+  dispose(): void
+}
+
+const ConfiguredFolder = Schema.optional(
+  Schema.Union([
     Schema.NonEmptyString,
     Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1)),
-  ])))(options)
-  const folder = (Array.isArray(configured) ? configured[0] : configured) ?? ""
-  if (!folder) return ""
-  if (!path.isAbsolute(folder)) throw new Error("The wallpaper folder must use an absolute path.")
+  ]),
+)
+
+export function wallpaperFolder(options: unknown): string {
+  const configured = Schema.decodeUnknownSync(ConfiguredFolder)(options)
+  let folder = ""
+  if (typeof configured === "string") {
+    folder = configured
+  } else if (configured !== undefined) {
+    folder = configured[0] ?? ""
+  }
+  if (!folder) {
+    return ""
+  }
+  if (!path.isAbsolute(folder)) {
+    throw new WallpaperError("folders.invalidPath")
+  }
   return path.resolve(folder)
 }
 
-export function wallpaperFolderLabel(folder: string, home = homedir()) {
-  if (!folder) return ""
+export function wallpaperFolderLabel(folder: string, home = homedir()): string {
+  if (!folder) {
+    return ""
+  }
   const relative = path.relative(home, folder)
-  if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return folder
+  if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    return folder
+  }
   return relative ? `~${path.sep}${relative}` : "~"
 }
 
-type Cached = { file: string; image: typeof Wallpaper.Type }
+function sameImageList(left: readonly (typeof Wallpaper.Type)[], right: readonly (typeof Wallpaper.Type)[]): boolean {
+  return left.length === right.length && left.every((image, index) => image === right[index])
+}
 
-export function createCatalog(folder: string, changed: () => void) {
+function mergeErrorLines(watchError: string, folderError: string, fileErrors: readonly string[]): string {
+  const unique = new Set<string>()
+  if (watchError) {
+    unique.add(watchError)
+  }
+  if (folderError) {
+    unique.add(folderError)
+  }
+  for (const error of fileErrors) {
+    if (error) {
+      unique.add(error)
+    }
+  }
+  return [...unique].sort().join("\n")
+}
+
+async function readHandleBytes(file: FileHandle, expectedSize: number, signal: AbortSignal): Promise<Buffer> {
+  const buffer = Buffer.alloc(expectedSize + 1)
+  let totalBytes = 0
+  while (totalBytes < buffer.length) {
+    signal.throwIfAborted()
+    const { bytesRead } = await file.read(buffer, totalBytes, buffer.length - totalBytes, null)
+    if (bytesRead === 0) {
+      break
+    }
+    totalBytes += bytesRead
+  }
+  return buffer.subarray(0, totalBytes)
+}
+
+async function readCachedImage(
+  entry: CachedWallpaperEntry | undefined,
+  request: typeof ImageRequest.Type,
+  signal: AbortSignal,
+): Promise<string> {
+  if (!entry || entry.image.version !== request.version) {
+    throw new WallpaperError("image.missing")
+  }
+  if (entry.image.kind) {
+    throw new WallpaperError("image.useMediaUrl")
+  }
+  const mimeType = mediaTypeForPath(entry.file)
+  if (!mimeType) {
+    throw new WallpaperError("image.typeError")
+  }
+  const file = await open(entry.file, "r")
+  try {
+    signal.throwIfAborted()
+    const before = await file.stat()
+    requireFileSize(before.size, mimeType)
+    if (fileStamp(before) !== request.version) {
+      throw new WallpaperError("image.changed")
+    }
+    const bytes = await readHandleBytes(file, before.size, signal)
+    requireFileSize(bytes.length, mimeType)
+    if (fileStamp(await file.stat()) !== request.version) {
+      throw new WallpaperError("image.changed")
+    }
+    return `data:${mimeType};base64,${bytes.toString("base64")}`
+  } finally {
+    await file.close()
+  }
+}
+
+function resolveMediaEntry(
+  entry: CachedWallpaperEntry | undefined,
+  request: typeof ImageRequest.Type,
+): { filePath: string; mimeType: string } {
+  if (!entry?.image.kind || entry.image.version !== request.version) {
+    throw new WallpaperError("image.missing")
+  }
+  const mimeType = mediaTypeForPath(entry.file)
+  if (!mimeType) {
+    throw new WallpaperError("image.typeError")
+  }
+  return { filePath: entry.file, mimeType }
+}
+
+async function openCachedMedia(
+  entry: CachedWallpaperEntry | undefined,
+  request: typeof ImageRequest.Type,
+  signal: AbortSignal,
+): Promise<OpenedWallpaperMedia> {
+  const isAborted = () => signal.aborted
+  if (isAborted()) {
+    throw abortReason(signal)
+  }
+  const { filePath, mimeType } = resolveMediaEntry(entry, request)
+  const file = await open(filePath, "r")
+  try {
+    if (isAborted()) {
+      throw abortReason(signal)
+    }
+    const info = await file.stat()
+    if (isAborted()) {
+      throw abortReason(signal)
+    }
+    requireFileSize(info.size, mimeType)
+    if (!info.isFile() || fileStamp(info) !== request.version) {
+      throw new WallpaperError("image.changed")
+    }
+    return { file, size: info.size, type: mimeType, version: request.version }
+  } catch (error) {
+    await file.close()
+    throw error
+  }
+}
+
+function buildCatalogState(
+  folder: string,
+  ready: boolean,
+  images: readonly (typeof Wallpaper.Type)[],
+  errors: { watchError: string; folderError: string; fileErrors: readonly string[] },
+): typeof Catalog.spec.state.Type {
+  const error = mergeErrorLines(errors.watchError, errors.folderError, errors.fileErrors)
+  const currentFolderError = errors.folderError || errors.watchError || undefined
+  return {
+    folder,
+    ready,
+    images,
+    error,
+    ...(currentFolderError ? { folderError: currentFolderError } : {}),
+  }
+}
+
+function hasStateChanged(
+  previous: typeof Catalog.spec.state.Type,
+  next: typeof Catalog.spec.state.Type,
+): boolean {
+  return (
+    previous.ready !== next.ready ||
+    previous.error !== next.error ||
+    previous.folderError !== next.folderError ||
+    !sameImageList(next.images, previous.images)
+  )
+}
+
+async function resolveCatalogRoot(folder: string): Promise<{ root?: string; error: string }> {
+  try {
+    return { root: await realpath(folder), error: "" }
+  } catch (error) {
+    return { error: `${folder}: ${String(error)}` }
+  }
+}
+
+type CatalogRuntime = {
+  folder: string
+  value: typeof Catalog.spec.state.Type
+  cache: Map<string, CachedWallpaperEntry>
+  pending: Promise<boolean> | undefined
+  dirty: boolean
+  watchError: string
+  watchErrorVersion: number
+  folderError: string
+  fileErrors: string[]
+  latestImages: (typeof Wallpaper.Type)[]
+}
+
+function publishCatalogState(runtime: CatalogRuntime, aborted: boolean, ready: boolean, changed: () => void): void {
+  if (aborted) {
+    return
+  }
+  const next = buildCatalogState(runtime.folder, ready, runtime.latestImages, {
+    watchError: runtime.watchError,
+    folderError: runtime.folderError,
+    fileErrors: runtime.fileErrors,
+  })
+  if (!hasStateChanged(runtime.value, next)) {
+    return
+  }
+  runtime.value = next
+  changed()
+}
+
+function resetOnFolderFailure(runtime: CatalogRuntime, error: string): void {
+  runtime.folderError = error
+  runtime.fileErrors = []
+  runtime.cache = new Map()
+  runtime.latestImages = []
+}
+
+async function executeRefreshPass(options: {
+  runtime: CatalogRuntime
+  watcher: ReturnType<typeof createFolderWatcher>
+  signal: AbortSignal
+  limits: ScanLimits | undefined
+  publish: (ready: boolean) => void
+}): Promise<void> {
+  const { runtime, watcher, signal, limits, publish } = options
+  const isAborted = () => signal.aborted
+  if (!runtime.folder) {
+    publish(true)
+    return
+  }
+  const errorVersionBeforeObserve = runtime.watchErrorVersion
+  const observed = await watcher.ensureWatching()
+  if (isAborted()) {
+    return
+  }
+  if (observed.error) {
+    runtime.watchError = observed.error
+  } else if (runtime.watchErrorVersion === errorVersionBeforeObserve) {
+    runtime.watchError = ""
+  }
+  const resolved = await resolveCatalogRoot(runtime.folder)
+  if (!resolved.root) {
+    resetOnFolderFailure(runtime, resolved.error)
+    publish(true)
+    return
+  }
+  runtime.folderError = ""
+  if (observed.missingFolder) {
+    runtime.dirty = true
+  }
+  const scanned = await scanWallpaperFolder(resolved.root, runtime.cache, signal, limits)
+  if (isAborted()) {
+    return
+  }
+  if (scanned.rootError) {
+    resetOnFolderFailure(runtime, scanned.rootError)
+    publish(true)
+    return
+  }
+  runtime.cache = scanned.cache
+  runtime.latestImages = scanned.images
+  runtime.fileErrors = scanned.errors
+  publish(true)
+}
+
+export function createCatalog(folder: string, changed: () => void, options: CatalogOptions = {}): WallpaperCatalog {
   const lifetime = new AbortController()
-  const reads = Semaphore.makeUnsafe(2)
-  let value: typeof Catalog.spec.state.Type = { folder, ready: !folder, images: [], error: "" }
-  let cache = new Map<string, Cached>()
-  let pending: Promise<boolean> | undefined
-  let dirty = false
-  let watcher: FSWatcher | undefined
-  let resolvedFolder: string | undefined
-  const parents = new Map<string, { directory: string; watcher: FSWatcher }>()
-  let watchError = ""
-
-  async function observe() {
-    if (!folder) return
-    let root: string | undefined
-    let failure: unknown
-    try {
-      root = await realpath(folder)
-      resolvedFolder = root
-    } catch (error) {
-      failure = error
-    }
-    const targets = new Set([folder, ...(resolvedFolder ? [resolvedFolder] : [])])
-    for (const [target, monitor] of parents) {
-      if (targets.has(target)) continue
-      monitor.watcher.close()
-      parents.delete(target)
-    }
-    for (const target of targets) {
-      let directory = path.dirname(target)
-      while (true) {
-        try {
-          await stat(directory)
-          break
-        } catch (error) {
-          if (!missing(error) || directory === path.dirname(directory)) throw error
-          directory = path.dirname(directory)
-        }
-      }
-      if (lifetime.signal.aborted) return
-      const previous = parents.get(target)
-      if (previous?.directory === directory) continue
-      previous?.watcher.close()
-      const monitor = watch(directory, { signal: lifetime.signal }, (_event, filename) => {
-        const file = filename === null ? target : path.resolve(directory, filename)
-        const relative = path.relative(file, target)
-        if (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
-          watcher?.close()
-          watcher = undefined
-          void refresh()
-        }
-      })
-      parents.set(target, { directory, watcher: monitor })
-      monitor.on("error", (error) => {
-        monitor.close()
-        if (parents.get(target)?.watcher === monitor) parents.delete(target)
-        reportWatchError(error)
-      })
-    }
-    if (failure) throw failure
-    if (lifetime.signal.aborted) return
-    if (!watcher && root) {
-      const monitor = watch(root, { recursive: true, signal: lifetime.signal }, refresh)
-      watcher = monitor
-      monitor.on("error", (error) => {
-        monitor.close()
-        if (watcher === monitor) watcher = undefined
-        reportWatchError(error)
-      })
-    }
-    watchError = ""
+  const isAborted = () => lifetime.signal.aborted
+  const reads = createConcurrencyLimiter(2)
+  const runtime: CatalogRuntime = {
+    folder,
+    value: { folder, ready: !folder, images: [], error: "" },
+    cache: new Map(),
+    pending: undefined,
+    dirty: false,
+    watchError: "",
+    watchErrorVersion: 0,
+    folderError: "",
+    fileErrors: [],
+    latestImages: [],
   }
 
-  function reportWatchError(error: unknown) {
-    watchError = `${folder}: ${String(error)}`
-    if (!lifetime.signal.aborted) {
-      value = { ...value, error: [...new Set([value.error, watchError].filter(Boolean))].join("\n") }
-      changed()
-    }
+  const publish = (ready: boolean) => {
+    publishCatalogState(runtime, isAborted(), ready, changed)
   }
 
-  function refresh() {
-    if (lifetime.signal.aborted) return Promise.resolve(false)
-    dirty = true
-    if (pending) return pending
-    pending = (async () => {
+  const watcher = createFolderWatcher(folder, {
+    signal: lifetime.signal,
+    onChange() {
+      void refresh()
+    },
+    onError(message) {
+      runtime.watchErrorVersion++
+      runtime.watchError = message
+      publish(runtime.value.ready)
+    },
+  })
+
+  function refresh(): Promise<boolean> {
+    if (isAborted()) {
+      return Promise.resolve(false)
+    }
+    runtime.dirty = true
+    if (runtime.pending) {
+      return runtime.pending
+    }
+    runtime.pending = (async () => {
+      const isDirty = () => runtime.dirty
       try {
         do {
-          dirty = false
-          let missingWatch = false
-          try { await observe() } catch (error) {
-            missingWatch = missing(error)
-            watchError = `${folder}: ${String(error)}`
-          }
-          await scan(missingWatch)
-        } while (dirty && !lifetime.signal.aborted)
-        return !lifetime.signal.aborted && !value.error
+          runtime.dirty = false
+          await executeRefreshPass({ runtime, watcher, signal: lifetime.signal, limits: options.limits, publish })
+        } while (isDirty() && !isAborted())
+        return !isAborted() && !runtime.watchError && !runtime.folderError
       } catch (error) {
-        if (!lifetime.signal.aborted) {
-          value = { ...value, ready: true, error: String(error) }
-          changed()
-        }
+        runtime.folderError = String(error)
+        publish(true)
         return false
-      } finally { pending = undefined }
+      } finally {
+        runtime.pending = undefined
+      }
     })()
-    return pending
-  }
-
-  async function scan(missingWatch: boolean) {
-    if (!folder) return
-    const errors: string[] = watchError ? [watchError] : []
-    let root = folder
-    const files = new Set<string>()
-    try {
-      root = await realpath(folder)
-      // A folder recreated between observe() and scan() may miss its creation
-      // event. Reattach its watcher on another pass instead of keeping ENOENT.
-      if (missingWatch) dirty = true
-      for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
-        if (!entry.isFile() || !formats[path.extname(entry.name).toLowerCase()]) continue
-        const filename = path.join(entry.parentPath, entry.name)
-        try { files.add(await realpath(filename)) }
-        catch (error) { errors.push(`${filename}: ${String(error)}`) }
-      }
-    } catch (error) {
-      errors.push(`${folder}: ${String(error)}`)
-    }
-    const next = new Map<string, Cached>()
-    for (const file of files) {
-      if (lifetime.signal.aborted) return
-      try {
-        const info = await stat(file)
-        requireSize(info.size, file)
-        const version = stamp(info)
-        const id = `file:${encodeURIComponent(file)}`
-        const title = path.relative(root, file).slice(0, -path.extname(file).length)
-        const previous = cache.get(id)
-        const type = formats[path.extname(file).toLowerCase()]
-        const kind = type.startsWith("video/") ? "video" as const : type === "text/html" ? "html" as const : undefined
-        const image = previous?.image.version === version && previous.image.title === title
-          ? previous.image : { id, title, version, ...(kind ? { kind } : {}), ...(await fileAnimated(file, type) ? { animated: true } : {}) }
-        next.set(id, { file, image })
-      } catch (error) {
-        errors.push(`${path.relative(root, file)}: ${error instanceof Error ? error.message : String(error)}`)
-      }
-    }
-    if (lifetime.signal.aborted) return
-    const posters = new Map<string, Cached>()
-    for (const entry of next.values()) {
-      const match = posterFile.exec(entry.file)
-      if (!match) continue
-      const stem = entry.file.slice(0, match.index)
-      const previous = posters.get(stem)
-      if (previous && posterExtensions.indexOf(path.extname(previous.file).toLowerCase()) <= posterExtensions.indexOf(path.extname(entry.file).toLowerCase())) continue
-      posters.set(stem, entry)
-    }
-    for (const entry of next.values()) {
-      if (!entry.image.kind) continue
-      const stem = entry.file.slice(0, -path.extname(entry.file).length)
-      const poster = posters.get(stem)?.image
-      if (entry.image.poster?.id === poster?.id && entry.image.poster?.version === poster?.version) continue
-      entry.image = { ...entry.image, poster: poster ? { id: poster.id, version: poster.version } : undefined }
-    }
-    cache = next
-    const images = [...cache.values()].filter((entry) => !posterFile.test(entry.file)).map((entry) => entry.image).sort((a, b) => a.id.localeCompare(b.id))
-    const error = [...new Set(errors)].sort().join("\n")
-    if (value.ready && error === value.error && images.length === value.images.length && images.every((image, i) => image === value.images[i])) return
-    value = { folder, ready: true, images, error }
-    changed()
-  }
-
-  function read(request: typeof ImageRequest.Type, signal = lifetime.signal) {
-    return Effect.runPromise(reads.withPermit(Effect.tryPromise({
-      async try(signal) {
-        const entry = cache.get(request.id)
-        if (!entry || entry.image.version !== request.version) throw new Error("The selected wallpaper is missing or has changed.")
-        if (entry.image.kind) throw new Error("Use the wallpaper media URL.")
-        const file = await open(entry.file, "r")
-        try {
-          const info = await file.stat()
-          requireSize(info.size)
-          if (stamp(info) !== request.version) throw new Error("The selected wallpaper has changed. Refresh the gallery.")
-          const buffer = Buffer.alloc(info.size + 1)
-          let size = 0
-          while (size < buffer.length) {
-            signal.throwIfAborted()
-            const { bytesRead } = await file.read(buffer, size, buffer.length - size, null)
-            if (!bytesRead) break
-            size += bytesRead
-          }
-          requireSize(size)
-          if (stamp(await file.stat()) !== request.version) throw new Error("The selected wallpaper changed while being read.")
-          return `data:${formats[path.extname(entry.file).toLowerCase()]};base64,${buffer.subarray(0, size).toString("base64")}`
-        } finally {
-          await file.close()
-        }
-      },
-      catch: (error) => error,
-    })), { signal: AbortSignal.any([signal, lifetime.signal]) })
+    return runtime.pending
   }
 
   return {
-    state: () => value,
+    state: () => runtime.value,
     refresh,
-    read,
-    async openMedia(request: typeof ImageRequest.Type) {
-      const entry = cache.get(request.id)
-      if (lifetime.signal.aborted || !entry?.image.kind || entry.image.version !== request.version) throw new Error("The selected wallpaper is missing or has changed.")
-      const file = await open(entry.file, "r")
-      try {
-        const info = await file.stat()
-        requireSize(info.size, entry.file)
-        if (!info.isFile() || stamp(info) !== request.version) throw new Error("The selected wallpaper has changed. Refresh the gallery.")
-        return { file, size: info.size, type: formats[path.extname(entry.file).toLowerCase()] }
-      } catch (error) {
-        await file.close()
-        throw error
-      }
+    read(request, signal = lifetime.signal) {
+      const combined = signal === lifetime.signal ? lifetime.signal : AbortSignal.any([signal, lifetime.signal])
+      return reads.run((runSignal) => readCachedImage(runtime.cache.get(request.id), request, runSignal), combined)
+    },
+    openMedia(request, signal = lifetime.signal) {
+      const combined = signal === lifetime.signal ? lifetime.signal : AbortSignal.any([signal, lifetime.signal])
+      return openCachedMedia(runtime.cache.get(request.id), request, combined)
     },
     dispose() {
       lifetime.abort()
-      parents.clear()
-      cache.clear()
+      watcher.dispose()
+      runtime.cache.clear()
     },
   }
-}
-
-async function fileAnimated(file: string, type: string) {
-  if (type === "image/gif" || type === "image/apng") return true
-  if (!["image/png", "image/webp", "image/svg+xml"].includes(type) || posterFile.test(file)) return false
-  const handle = await open(file, "r")
-  try {
-    const buffer = Buffer.alloc(64 * 1024)
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
-    return animatedImage(buffer.subarray(0, bytesRead), type)
-  } finally {
-    await handle.close()
-  }
-}
-
-function requireSize(size: number, file = "") {
-  const video = formats[path.extname(file).toLowerCase()]?.startsWith("video/")
-  if (size === 0 || size > (video ? maxVideoBytes : maxImageBytes)) throw new Error(video ? "image.videoSizeError" : "image.sizeError")
-}
-
-function stamp(info: { size: number; mtimeMs: number; ctimeMs: number; dev: number; ino: number }) {
-  return `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
 }
