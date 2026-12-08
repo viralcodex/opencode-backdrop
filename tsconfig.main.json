@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig.json",
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["bun"],
+    "lib": ["ESNext"]
+  },
+  "include": ["src/shared/**/*.ts", "src/main/**/*.ts"],
+  "exclude": ["src/**/*.test.ts"]
+}
