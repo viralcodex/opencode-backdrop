@@ -1,39 +1,64 @@
 import type { Command, Context, SelectOptions } from "@opencode/plugin/gui"
+import { createTranslator } from "../shared/i18n/en"
 import { wallpaperTitle, type WallpaperChoice } from "../shared/model"
 
-export function wallpaperCommand(
+export interface WallpaperPickerCallbacks {
+  onSelect(choice: string): void
+  onOpenSettings(): void
+}
+
+export interface WallpaperCommandOptions {
   ctx: Pick<Context, "t" | "signal"> & {
     layout: Pick<Context["layout"], "settings">
-  },
-  images: () => readonly WallpaperChoice[],
-  refresh: () => Promise<boolean>,
-  current: () => string,
-  select: (choice: string) => void,
-  open: (options: SelectOptions<string>, choose: (choice: string) => void) => void,
-): Command {
+  }
+  images: () => readonly WallpaperChoice[]
+  refresh: () => Promise<boolean>
+  current: () => string
+  select: (choice: string) => void
+  open: (options: SelectOptions<string>, callbacks: WallpaperPickerCallbacks) => void
+}
+
+export function wallpaperCommand(options: WallpaperCommandOptions): Command {
+  const { ctx, images, refresh, current, select, open } = options
+  const t = createTranslator(ctx)
+  const isAborted = () => ctx.signal.aborted
   return {
     id: "choose",
-    title: ctx.t("picker.title"),
-    description: ctx.t("picker.description"),
+    title: t("picker.title"),
+    description: t("picker.description"),
     keywords: "wallpaper background image",
     slash: { name: "wallpaper" },
     async run() {
-      if (ctx.signal.aborted) return
+      if (isAborted()) {
+        return
+      }
       await refresh()
-      if (ctx.signal.aborted) return
-      open({
-        title: ctx.t("picker.title"),
-        placeholder: ctx.t("picker.search"),
-        current: current(),
-        options: images().map((preset) => ({ title: wallpaperTitle(preset, ctx.t), value: preset.id })),
-      }, (choice) => {
-        if (ctx.signal.aborted) return
-        if (choice === "settings") {
-          ctx.layout.settings("wallpaper")
-          return
-        }
-        select(choice)
-      })
+      if (isAborted()) {
+        return
+      }
+      open(
+        {
+          title: t("picker.title"),
+          placeholder: t("picker.search"),
+          current: current(),
+          options: images().map((preset) => ({
+            title: wallpaperTitle(preset, t),
+            value: preset.id,
+          })),
+        },
+        {
+          onSelect(choice) {
+            if (!isAborted()) {
+              select(choice)
+            }
+          },
+          onOpenSettings() {
+            if (!isAborted()) {
+              ctx.layout.settings("wallpaper")
+            }
+          },
+        },
+      )
     },
   }
 }

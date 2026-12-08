@@ -1,39 +1,60 @@
+import { wallpaperHeaders, wallpaperPanels } from "./host-dom"
 import type { WallpaperPreferences } from "../shared/preferences"
 
-export function createWallpaperStyles(settings: string, canvas: string) {
-  const [settingsStyle, canvasStyle, imageStyle] = ["settings", "canvas", "image"].map((kind) => {
-    const style = document.createElement("style")
-    style.dataset.wallpaperStyle = kind
-    return style
-  })
-  settingsStyle.textContent = settings
+export { wallpaperHeaders, wallpaperPanels }
+
+// Keep live media positioned out of document flow even while canvas variables are absent.
+export const wallpaperMediaBaseStyle = `
+  .opencode-wallpaper-media {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: -100;
+    border: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    object-fit: var(--wallpaper-fit, cover);
+    filter: var(--wallpaper-filter, none);
+    background: var(--v2-background-bg-base);
+  }
+`
+
+function createStyleElement(kind: "settings" | "canvas" | "image"): HTMLStyleElement {
+  const style = document.createElement("style")
+  style.dataset["wallpaperStyle"] = kind
+  return style
+}
+
+export interface WallpaperStylesHandle {
+  update(variables: string): void
+  dispose(): void
+}
+
+export function createWallpaperStyles(settings: string, canvas: string): WallpaperStylesHandle {
+  const settingsStyle = createStyleElement("settings")
+  const canvasStyle = createStyleElement("canvas")
+  const imageStyle = createStyleElement("image")
+  settingsStyle.textContent = settings + wallpaperMediaBaseStyle
   canvasStyle.textContent = canvas
   canvasStyle.disabled = true
   document.head.append(settingsStyle, canvasStyle, imageStyle)
   return {
-    update(variables: string) {
+    update(variables: string): void {
       imageStyle.textContent = variables
       canvasStyle.disabled = !variables
     },
-    dispose() {
-      for (const style of [settingsStyle, canvasStyle, imageStyle]) style.remove()
+    dispose(): void {
+      settingsStyle.remove()
+      canvasStyle.remove()
+      imageStyle.remove()
     },
   }
 }
 
-export const wallpaperPanels = '[data-slot="home-panel"], [data-slot="session-chat-panel"] > .bg-v2-background-bg-base, [data-component="new-session"]'
-
-export const wallpaperHeaders = `
-  [data-slot="home-panel"] .sticky.bg-v2-background-bg-base,
-  [data-slot="session-chat-panel"] [data-session-title] > .bg-v2-background-bg-base,
-  [data-slot="session-chat-panel"] [data-slot="session-location-bar"],
-  [data-slot="session-chat-panel"] [data-component="collapsed-tool-group"] > [data-component="collapsible"] > [data-slot="collapsible-trigger"][aria-expanded="true"],
-  [data-slot="session-chat-panel"] :is([data-component="edit-tool"], [data-component="write-tool"], [data-component="apply-patch-tool"]) > [data-component="collapsible"] > [data-slot="collapsible-trigger"]:is([aria-expanded="true"], [data-locked])
-`
-
 // Only the image layer is filtered. The tint is composited afterwards, and neither
 // layer can fade, filter, or intercept the interface above it.
-export function wallpaperLayers(selectors: string) {
+export function wallpaperLayers(selectors: string): string {
   const target = `:is(${selectors})`
   return `
     ${target}::before,
@@ -145,28 +166,21 @@ export const wallpaperSurfaces = `
   }
 `
 
-export const wallpaperCanvasStyle = wallpaperSurfaces + wallpaperLayers(`${wallpaperPanels}, :is(${wallpaperPanels}) [data-wallpaper-backed]`) + `
-  .opencode-wallpaper-media {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    z-index: -100;
-    border: 0;
-    border-radius: inherit;
-    pointer-events: none;
-    object-fit: var(--wallpaper-fit, cover);
-    filter: var(--wallpaper-filter, none);
-    background: var(--v2-background-bg-base);
-  }
-
+export const wallpaperCanvasStyle =
+  wallpaperSurfaces +
+  wallpaperLayers(`${wallpaperPanels}, :is(${wallpaperPanels}) [data-wallpaper-backed]`) +
+  `
   [data-wallpaper-media] :is(${wallpaperHeaders}) {
     background: var(--v2-background-bg-base);
   }
 `
 
-export function wallpaperBackground(settings: WallpaperPreferences, image: string, media = false) {
-  const visible = settings.enabled && !!image
+export function wallpaperBackground(
+  settings: WallpaperPreferences,
+  image: string,
+  media = false,
+): Record<string, string> {
+  const visible = settings.enabled && image.length > 0
   const { tint, brightness } = settings
   return {
     "--wallpaper-image": visible && !media ? `url(${JSON.stringify(image)})` : "none",
@@ -176,9 +190,16 @@ export function wallpaperBackground(settings: WallpaperPreferences, image: strin
   }
 }
 
-export function wallpaperVariableStyle(settings: WallpaperPreferences, image: string, media = false) {
-  if (!settings.enabled || !image) return ""
+export function wallpaperVariableStyle(
+  settings: WallpaperPreferences,
+  image: string,
+  media = false,
+): string {
+  if (!settings.enabled || !image) {
+    return ""
+  }
   const declarations = Object.entries(wallpaperBackground(settings, image, media))
-    .map(([property, value]) => `${property}: ${value};`).join("\n  ")
+    .map(([property, value]) => `${property}: ${value};`)
+    .join("\n  ")
   return `${wallpaperPanels} {\n  ${declarations}\n}`
 }

@@ -1,46 +1,102 @@
 import { afterEach, expect, jest, mock, spyOn, test } from "bun:test"
-import { batch, createMemo, createRoot, createSignal } from "solid-js"
+import { batch, createMemo, createRenderEffect, createRoot, createSignal } from "solid-js"
 import type { WallpaperChoice } from "../shared/model"
 import { createWallpaperImage, createWallpaperVisibility } from "./render"
 
-const data = "data:image/png;base64,YWJj"
+const oneByOnePng =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aIOsAAAAASUVORK5CYII="
+const data = oneByOnePng
 const originalImage = Object.getOwnPropertyDescriptor(globalThis, "Image")
 let dispose: (() => void) | undefined
 let decodes: { resolve: () => void; reject: () => void }[]
 let urls: string[]
 let revoked: string[]
 
-function fixture(duration = 0, animateVisibility = false) {
+function requireDecode(index: number) {
+  const decode = decodes.at(index)
+  if (!decode) {
+    throw new Error(`Expected decode request at index ${index}`)
+  }
+  return decode
+}
+
+function createHarness(duration = 0, animateVisibility = false) {
   decodes = []
   urls = []
   revoked = []
-  Object.defineProperty(globalThis, "Image", { configurable: true, value: class {
-    src = ""
-    naturalWidth = 1000
-    naturalHeight = 600
-    decode() {
-      return new Promise<void>((resolve, reject) => decodes.push({ resolve, reject: () => reject(new Error("bad image")) }))
-    }
-  } })
-  spyOn(URL, "createObjectURL").mockImplementation(() => { const url = `blob:test-${urls.length}`; urls.push(url); return url })
-  spyOn(URL, "revokeObjectURL").mockImplementation((url) => { revoked.push(url) })
+  Object.defineProperty(globalThis, "Image", {
+    configurable: true,
+    value: class {
+      src = ""
+      naturalWidth = 1000
+      naturalHeight = 600
+      decode() {
+        return new Promise<void>((resolve, reject) => {
+          decodes.push({
+            resolve,
+            reject: () => {
+              reject(new Error("bad image"))
+            },
+          })
+        })
+      }
+    },
+  })
+  spyOn(URL, "createObjectURL").mockImplementation(() => {
+    const url = `blob:test-${urls.length}`
+    urls.push(url)
+    return url
+  })
+  spyOn(URL, "revokeObjectURL").mockImplementation((url) => {
+    revoked.push(url)
+  })
+
   const state = createRoot((cleanup) => {
     dispose = cleanup
-    let image!: ReturnType<typeof createWallpaperImage>
-    const [selected, setSelected] = createSignal<WallpaperChoice>()
-    const [enabled, updateEnabled] = createSignal(false)
-    const [motion, updateMotion] = createSignal(false)
-    const visibility = animateVisibility ? createWallpaperVisibility(enabled, () => !!image.url, motion) : undefined
-    const source = visibility ? createMemo<WallpaperChoice | undefined>(() => enabled() ? selected() : visibility?.enabled() ? image.choice : undefined) : selected
+    const [selected, setSelected] = createSignal<WallpaperChoice | undefined>()
+    const [enabled, setEnabled] = createSignal(false)
+    const [motion, setReducedMotion] = createSignal(false)
+    const [hasLoadedImage, setHasLoadedImage] = createSignal(false)
+
+    const visibility = animateVisibility
+      ? createWallpaperVisibility(enabled, hasLoadedImage, motion)
+      : undefined
+    const source = visibility
+      ? createMemo(() => (enabled() ? selected() : undefined))
+      : selected
+    const image = createWallpaperImage(source, () => Promise.resolve(data), {
+      transition: () => duration,
+      holdWhile: () => (visibility ? !enabled() && visibility.enabled() : false),
+    })
+
+    createRenderEffect(() => {
+      setHasLoadedImage(image.url.length > 0)
+    })
+
     const select = (choice: WallpaperChoice | undefined) => {
-      if (!visibility) { setSelected(choice); return }
-      batch(() => { if (choice) setSelected(choice); updateEnabled(!!choice) })
+      if (!visibility) {
+        setSelected(choice)
+        return
+      }
+      batch(() => {
+        if (choice) {
+          setSelected(choice)
+        }
+        setEnabled(Boolean(choice))
+      })
     }
-    image = createWallpaperImage(source, async () => data, () => duration)
-    return { image, select, setEnabled: updateEnabled, setReducedMotion: updateMotion, visibility }
+
+    return { image, select, setEnabled, setReducedMotion, visibility }
   })
-  const choose = (id: string) => state.select({ id, title: id, version: "1", image: data })
-  const load = async (id: string) => { choose(id); decodes.at(-1)!.resolve(); await flush() }
+
+  const choose = (id: string) => {
+    state.select({ id, title: id, version: "1", image: data })
+  }
+  const load = async (id: string) => {
+    choose(id)
+    requireDecode(-1).resolve()
+    await flush()
+  }
   return { ...state, choose, load }
 }
 
@@ -49,37 +105,44 @@ afterEach(() => {
   dispose = undefined
   jest.useRealTimers()
   mock.restore()
-  if (originalImage) Object.defineProperty(globalThis, "Image", originalImage)
-  else Reflect.deleteProperty(globalThis, "Image")
+  if (originalImage) {
+    Object.defineProperty(globalThis, "Image", originalImage)
+  } else {
+    Reflect.deleteProperty(globalThis, "Image")
+  }
 })
 
-const flush = async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve() }
+async function flush(): Promise<void> {
+  for (let index = 0; index < 4; index++) {
+    await Promise.resolve()
+  }
+}
 
 test("keeps the current frame during reads and decoding, then releases it for an instant switch", async () => {
-  const f = fixture()
-  await f.load("a")
-  f.choose("b")
-  expect(f.image.loading).toBe(true)
-  expect(f.image.url).toBe("blob:test-0")
+  const harness = createHarness()
+  await harness.load("a")
+  harness.choose("b")
+  expect(harness.image.loading).toBe(true)
+  expect(harness.image.url).toBe("blob:test-0")
   expect(revoked).toEqual([])
-  decodes[1].resolve()
+  requireDecode(1).resolve()
   await flush()
-  expect(f.image).toMatchObject({ url: "blob:test-1", previous: undefined })
+  expect(harness.image).toMatchObject({ url: "blob:test-1", previous: undefined })
   expect(revoked).toEqual(["blob:test-0"])
 })
 
 test("retains outgoing URLs until fades finish and releases every frame on cleanup", async () => {
   jest.useFakeTimers()
-  const f = fixture(800)
-  await f.load("a")
-  await f.load("b")
-  expect(f.image.previous?.url).toBe("blob:test-0")
-  expect(f.image.transition).toBe(800)
+  const harness = createHarness(800)
+  await harness.load("a")
+  await harness.load("b")
+  expect(harness.image.previous?.url).toBe("blob:test-0")
+  expect(harness.image.transition).toBe(800)
   expect(revoked).toEqual([])
   jest.advanceTimersByTime(800)
-  expect(f.image.previous).toBeUndefined()
+  expect(harness.image.previous).toBeUndefined()
   expect(revoked).toEqual(["blob:test-0"])
-  await f.load("c")
+  await harness.load("c")
   dispose?.()
   dispose = undefined
   expect(revoked.sort()).toEqual(["blob:test-0", "blob:test-1", "blob:test-2"])
@@ -87,63 +150,92 @@ test("retains outgoing URLs until fades finish and releases every frame on clean
 })
 
 test("preserves the last readable image on failure and clears it when its source is removed", async () => {
-  const f = fixture()
-  await f.load("a")
-  f.choose("b")
-  decodes[1].reject()
+  const harness = createHarness()
+  await harness.load("a")
+  harness.choose("b")
+  requireDecode(1).reject()
   await flush()
-  expect(f.image).toMatchObject({ url: "blob:test-0", error: "image.decodeError", loading: false })
-  f.select(undefined)
-  expect(f.image).toMatchObject({ url: "", width: 0 })
+  expect(harness.image).toMatchObject({ url: "blob:test-0", error: "image.decodeError", loading: false })
+  harness.select(undefined)
+  expect(harness.image).toMatchObject({ url: "", width: 0 })
   expect(revoked.sort()).toEqual(["blob:test-0", "blob:test-1"])
 })
 
-test("aborts rapid selections without letting stale decodes replace the current frame", async () => {
-  const f = fixture(800)
-  f.choose("a")
-  f.choose("b")
-  decodes[1].resolve()
+test("aborts rapid selections and revokes frames cancelled or disposed in the commit microtask gap", async () => {
+  const harness = createHarness(800)
+  harness.choose("a")
+  harness.choose("b")
+  requireDecode(1).resolve()
   await flush()
-  decodes[0].resolve()
+  requireDecode(0).resolve()
   await flush()
-  expect(f.image).toMatchObject({ url: "blob:test-1", previous: undefined, error: "" })
+  expect(harness.image).toMatchObject({ url: "blob:test-1", previous: undefined, error: "" })
   expect(revoked).toContain("blob:test-0")
+
+  // Schedule cancellation inside the exact microtask after decodeWallpaperChoice() resolves
+  // (after decodeWallpaper's final throwIfAborted()), right before createWallpaperImage's .then() commits.
+  harness.choose("c")
+  requireDecode(2).resolve()
+  await Promise.resolve()
+  await Promise.resolve()
+  await Promise.resolve()
+  harness.select(undefined)
+  await flush()
+  expect(harness.image.url).toBe("")
+  expect(harness.image.choice).toBeUndefined()
+  expect(harness.image.error).toBe("")
+  expect(revoked).toContain("blob:test-2")
+
+  // Repeat for owner disposal in the exact same commit gap.
+  harness.choose("d")
+  requireDecode(3).resolve()
+  await Promise.resolve()
+  await Promise.resolve()
+  await Promise.resolve()
+  dispose?.()
+  dispose = undefined
+  await flush()
+  expect(revoked).toContain("blob:test-3")
 })
 
 test("holds the decoded wallpaper through off fades, reverses quick toggles, and cancels pending image changes", async () => {
   jest.useFakeTimers()
-  const f = fixture(0, true)
-  f.choose("a")
-  expect(f.visibility?.fade()).toBeUndefined()
-  decodes[0].resolve()
+  const harness = createHarness(0, true)
+  harness.choose("a")
+  expect(harness.visibility?.fade()).toBeUndefined()
+  requireDecode(0).resolve()
   await flush()
-  expect(f.visibility?.fade()?.show).toBe(true)
+  expect(harness.visibility?.fade()?.show).toBe(true)
   jest.advanceTimersByTime(800)
-  f.select(undefined)
-  expect(f.visibility?.fade()?.show).toBe(false)
-  expect(f.image.url).toBe("blob:test-0")
+
+  harness.select(undefined)
+  expect(harness.visibility?.fade()?.show).toBe(false)
+  expect(harness.image.url).toBe("blob:test-0")
   jest.advanceTimersByTime(400)
-  f.setEnabled(true)
-  expect(f.visibility?.fade()?.show).toBe(true)
+
+  harness.setEnabled(true)
+  expect(harness.visibility?.fade()?.show).toBe(true)
   expect(decodes).toHaveLength(1)
   jest.advanceTimersByTime(800)
   expect(revoked).toEqual([])
-  f.choose("b")
-  f.select(undefined)
+
+  harness.choose("b")
+  harness.select(undefined)
   expect(decodes).toHaveLength(2)
-  decodes[1].resolve()
+  requireDecode(1).resolve()
   await flush()
-  expect(f.image.choice?.id).toBe("a")
+  expect(harness.image.choice?.id).toBe("a")
   jest.advanceTimersByTime(799)
-  expect(f.image.url).toBe("blob:test-0")
+  expect(harness.image.url).toBe("blob:test-0")
   jest.advanceTimersByTime(1)
-  expect(f.image.url).toBe("")
+  expect(harness.image.url).toBe("")
   expect(revoked.sort()).toEqual(["blob:test-0", "blob:test-1"])
   expect(jest.getTimerCount()).toBe(0)
-  await f.load("a")
-  f.setReducedMotion(true)
-  expect(f.visibility?.fade()).toBeUndefined()
-  f.select(undefined)
-  expect(f.image.url).toBe("")
+
+  await harness.load("a")
+  harness.setReducedMotion(true)
+  expect(harness.visibility?.fade()).toBeUndefined()
+  harness.select(undefined)
+  expect(harness.image.url).toBe("")
   expect(jest.getTimerCount()).toBe(0)
 })

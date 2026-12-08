@@ -1,71 +1,91 @@
-import { Schema } from "effect"
 import { maxImageBytes } from "../shared/contract"
+import { base64Size, checkImageDimensions } from "../shared/image-codec"
+import { isRasterUploadType } from "../shared/media-types"
+import { abortReason, WallpaperError } from "../shared/wallpaper-error"
 
-const base64 = /^[A-Za-z0-9+/]+={0,2}$/
-const rasterTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "image/apng"])
+const base64Pattern = /^[A-Za-z0-9+/]+={0,2}$/
+const dataUrlPattern = /^data:(image\/(?:png|jpeg|webp|gif|apng|svg\+xml))(;base64)?,([\s\S]+)$/
+const THUMBNAIL_MAX_WIDTH = 320
+const THUMBNAIL_MAX_HEIGHT = 200
 
-export const StoredImage = Schema.String.check(
-  Schema.isPattern(/^(?:data:image\/(?:png|jpeg|webp|gif|apng);base64,[A-Za-z0-9+/]+={0,2})?$/),
-  Schema.isMaxLength("data:image/jpeg;base64,".length + 4 * Math.ceil(maxImageBytes / 3)),
-  Schema.makeFilter((image: string) => {
-    const data = imageBytes(image)
-    return !image || (data.length % 4 === 0 && base64Size(data) <= maxImageBytes)
-  }),
-)
-
-export function checkImage(file: Pick<File, "type" | "size">) {
-  if (!rasterTypes.has(file.type)) throw new Error("image.typeError")
-  if (file.size === 0 || file.size > maxImageBytes) throw new Error("image.sizeError")
-}
-
-export function animatedImage(data: Uint8Array, type: string) {
-  if (type === "image/gif" || type === "image/apng") return true
-  if (type === "image/webp") return data.length > 20 && new TextDecoder().decode(data.subarray(12, 16)) === "VP8X" && !!(data[20] & 2)
-  if (type === "image/svg+xml") return /<(?:animate\w*|set)\b|\banimation(?:-[\w-]+)?\s*[:=]/i.test(new TextDecoder().decode(data).replace(/<!--[\s\S]*?-->/g, ""))
-  if (type !== "image/png") return false
-  const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
-  for (let offset = 8; offset + 12 <= data.length; offset += view.getUint32(offset) + 12) {
-    const chunk = view.getUint32(offset + 4)
-    if (chunk === 0x6163544c) return offset + 16 <= data.length && view.getUint32(offset + 8) > 1
-    if (chunk === 0x49444154) return false
+export function checkImage(file: Pick<File, "type" | "size">): void {
+  if (!isRasterUploadType(file.type)) {
+    throw new WallpaperError("image.typeError")
   }
-  return false
+  if (file.size === 0 || file.size > maxImageBytes) {
+    throw new WallpaperError("image.sizeError")
+  }
 }
 
-export function wallpaperBlob(image: string) {
-  const match = /^data:(image\/(?:png|jpeg|webp|gif|apng|svg\+xml))(;base64)?,([\s\S]+)$/.exec(image)
-  if (!match) throw new Error("image.decodeError")
-  const [, type, encoded, data] = match
-  if (encoded && (data.length % 4 !== 0 || base64Size(data) > maxImageBytes || !base64.test(data))) throw new Error("image.decodeError")
-  if (!encoded && type !== "image/svg+xml") throw new Error("image.decodeError")
+function isValidBase64Payload(data: string): boolean {
+  return data.length % 4 === 0 && base64Size(data) <= maxImageBytes && base64Pattern.test(data)
+}
+
+function parseDataUrl(image: string): { type: string; encoded: boolean; data: string } {
+  const match = dataUrlPattern.exec(image)
+  const type = match?.[1]
+  const encoded = Boolean(match?.[2])
+  const data = match?.[3]
+  if (!type || !data) {
+    throw new WallpaperError("image.decodeError")
+  }
+  if (!encoded && type !== "image/svg+xml") {
+    throw new WallpaperError("image.decodeError")
+  }
+  if (encoded && !isValidBase64Payload(data)) {
+    throw new WallpaperError("image.decodeError")
+  }
+  return { type, encoded, data }
+}
+
+export function wallpaperBlob(image: string): Blob {
+  const { type, encoded, data } = parseDataUrl(image)
   try {
-    const blob = new Blob([encoded ? Uint8Array.from(atob(data), (character) => character.charCodeAt(0)) : decodeURIComponent(data)], { type })
-    if (blob.size === 0 || blob.size > maxImageBytes) throw new Error("image.decodeError")
+    const bytes = encoded
+      ? Uint8Array.from(atob(data), (character) => character.charCodeAt(0))
+      : decodeURIComponent(data)
+    const blob = new Blob([bytes], { type })
+    if (blob.size === 0 || blob.size > maxImageBytes) {
+      throw new WallpaperError("image.decodeError")
+    }
     return blob
   } catch (cause) {
-    throw new Error("image.decodeError", { cause })
+    if (cause instanceof WallpaperError) {
+      throw cause
+    }
+    throw new WallpaperError("image.decodeError", { cause })
   }
 }
 
-export async function decodeWallpaper(url: string, signal: AbortSignal) {
+export async function decodeWallpaper(url: string, signal: AbortSignal): Promise<HTMLImageElement> {
   signal.throwIfAborted()
   const image = new Image()
-  const cancel = () => { image.src = "" }
+  const cancel = () => {
+    image.src = ""
+  }
   signal.addEventListener("abort", cancel, { once: true })
   try {
     image.src = url
     await image.decode()
     signal.throwIfAborted()
+    checkImageDimensions(image.naturalWidth, image.naturalHeight)
     return image
   } catch (cause) {
     signal.throwIfAborted()
-    throw new Error("image.decodeError", { cause })
+    if (cause instanceof WallpaperError) {
+      throw cause
+    }
+    throw new WallpaperError("image.decodeError", { cause })
   } finally {
     signal.removeEventListener("abort", cancel)
   }
 }
 
-export type ThumbnailBlob = { blob: Blob; width: number; height: number }
+export type ThumbnailBlob = {
+  blob: Blob
+  width: number
+  height: number
+}
 
 export async function thumbnailBlob(data: string, signal: AbortSignal): Promise<ThumbnailBlob> {
   signal.throwIfAborted()
@@ -78,21 +98,31 @@ export async function thumbnailBlob(data: string, signal: AbortSignal): Promise<
   }
 }
 
-export async function thumbnail(image: CanvasImageSource, width: number, height: number, signal: AbortSignal): Promise<ThumbnailBlob> {
+export async function thumbnail(
+  image: CanvasImageSource,
+  sourceWidth: number,
+  sourceHeight: number,
+  signal: AbortSignal,
+): Promise<ThumbnailBlob> {
   signal.throwIfAborted()
-  const scale = Math.min(1, 320 / width, 200 / height)
-  width = Math.max(1, Math.round(width * scale))
-  height = Math.max(1, Math.round(height * scale))
-  const canvas = new OffscreenCanvas(width, height)
+  checkImageDimensions(sourceWidth, sourceHeight)
+  const scale = Math.min(1, THUMBNAIL_MAX_WIDTH / sourceWidth, THUMBNAIL_MAX_HEIGHT / sourceHeight)
+  const targetWidth = Math.max(1, Math.round(sourceWidth * scale))
+  const targetHeight = Math.max(1, Math.round(sourceHeight * scale))
+  const canvas = new OffscreenCanvas(targetWidth, targetHeight)
   const context = canvas.getContext("2d")
-  if (!context) throw new Error("image.decodeError")
+  if (!context) {
+    throw new WallpaperError("image.decodeError")
+  }
   context.drawImage(image, 0, 0, canvas.width, canvas.height)
-  const blob = await canvas.convertToBlob({ type: "image/png" }).catch((cause) => { throw new Error("image.decodeError", { cause }) })
+  const blob = await canvas.convertToBlob({ type: "image/png" }).catch((cause: unknown) => {
+    throw new WallpaperError("image.decodeError", { cause })
+  })
   signal.throwIfAborted()
-  return { blob, width, height }
+  return { blob, width: targetWidth, height: targetHeight }
 }
 
-export async function uploadImage(file: File, signal: AbortSignal) {
+export async function uploadImage(file: File, signal: AbortSignal): Promise<string> {
   signal.throwIfAborted()
   checkImage(file)
   const url = URL.createObjectURL(file)
@@ -103,31 +133,30 @@ export async function uploadImage(file: File, signal: AbortSignal) {
   }
   signal.throwIfAborted()
   const reader = new FileReader()
-  const cancel = () => reader.abort()
+  const cancel = () => {
+    reader.abort()
+  }
   signal.addEventListener("abort", cancel, { once: true })
   return new Promise<string>((resolve, reject) => {
     reader.onload = () => {
-      if (typeof reader.result !== "string") reject(new Error("image.readError"))
-      else resolve(reader.result)
+      if (typeof reader.result !== "string") {
+        reject(new WallpaperError("image.readError"))
+        return
+      }
+      resolve(reader.result)
     }
-    reader.onerror = () => reject(new Error("image.readError"))
-    reader.onabort = () => reject(signal.reason)
+    reader.onerror = () => {
+      reject(new WallpaperError("image.readError"))
+    }
+    reader.onabort = () => {
+      reject(abortReason(signal, "Upload aborted."))
+    }
     try {
       reader.readAsDataURL(file)
     } catch (cause) {
-      reject(new Error("image.readError", { cause }))
+      reject(new WallpaperError("image.readError", { cause }))
     }
-  }).finally(() => signal.removeEventListener("abort", cancel))
-}
-
-export function imageError(error: string, t: (key: string) => string) {
-  return error.startsWith("image.") ? t(error) : `${t("image.readError")} ${error}`
-}
-
-export function imageBytes(image: string) {
-  return image.slice(image.indexOf(",") + 1)
-}
-
-function base64Size(data: string) {
-  return data.length / 4 * 3 - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0)
+  }).finally(() => {
+    signal.removeEventListener("abort", cancel)
+  })
 }

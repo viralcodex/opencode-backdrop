@@ -1,133 +1,219 @@
-import { Effect, Semaphore } from "effect"
 import type { ThumbnailBlob } from "./image"
-import { sameWallpaper, type WallpaperChoice } from "../shared/model"
+import { createConcurrencyLimiter } from "../shared/limiter"
+import { cloneWallpaperChoice, sameWallpaper, type WallpaperChoice } from "../shared/model"
 
-type Thumbnail = { url: string; width: number; height: number }
-export type ThumbnailLease = { value?: Thumbnail; ready: Promise<Thumbnail>; release: () => void }
-export type ThumbnailCache = ReturnType<typeof createThumbnailCache>
+export type CachedThumbnail = {
+  url: string
+  width: number
+  height: number
+}
+
+export type ThumbnailLease = {
+  value: CachedThumbnail | undefined
+  ready: Promise<CachedThumbnail>
+  release: () => void
+}
+
+export interface ThumbnailCache {
+  acquire(choice: WallpaperChoice): ThumbnailLease
+  peek(choice: WallpaperChoice): CachedThumbnail | undefined
+  retain(choices: readonly WallpaperChoice[]): void
+  dispose(): void
+}
 
 type Entry = {
   choice: WallpaperChoice
   controller: AbortController
-  result: PromiseWithResolvers<Thumbnail>
-  value?: Thumbnail
+  result: PromiseWithResolvers<CachedThumbnail>
+  value: CachedThumbnail | undefined
   bytes: number
   users: number
 }
 
-export function createThumbnailCache(
-  load: (choice: WallpaperChoice, signal: AbortSignal) => Promise<ThumbnailBlob>,
-  { maxEntries = 48, maxBytes = 8 * 1024 * 1024, concurrency = 2, signal }: {
-    maxEntries?: number; maxBytes?: number; concurrency?: number; signal?: AbortSignal
-  } = {},
-) {
-  const entries = new Map<string, Entry>()
-  const retired = new Set<Entry>()
-  const idle = new Set<Entry>()
-  const permits = Semaphore.makeUnsafe(concurrency)
-  let idleBytes = 0
-  let disposed = false
+type CacheStore = {
+  entries: Map<string, Entry>
+  retired: Set<Entry>
+  idle: Set<Entry>
+  idleBytes: number
+  maxEntries: number
+  maxBytes: number
+}
 
-  function activate(entry: Entry) {
-    if (!idle.delete(entry)) return
-    idleBytes -= entry.bytes
+export interface ThumbnailCacheOptions {
+  maxEntries?: number
+  maxBytes?: number
+  concurrency?: number
+  signal?: AbortSignal
+}
+
+function createCacheEntry(choice: WallpaperChoice): Entry {
+  return {
+    choice: cloneWallpaperChoice(choice),
+    controller: new AbortController(),
+    result: Promise.withResolvers<CachedThumbnail>(),
+    value: undefined,
+    bytes: 0,
+    users: 0,
   }
+}
 
-  function revoke(entry: Entry) {
-    activate(entry)
-    if (entry.value) URL.revokeObjectURL(entry.value.url)
-    entry.value = undefined
-    retired.delete(entry)
+function activateEntry(store: CacheStore, entry: Entry): void {
+  if (store.idle.delete(entry)) {
+    store.idleBytes -= entry.bytes
   }
+}
 
-  function discard(entry: Entry) {
-    if (entry.controller.signal.aborted) return
-    if (entries.get(entry.choice.id) === entry) entries.delete(entry.choice.id)
-    entry.controller.abort()
-    entry.result.reject(entry.controller.signal.reason)
-    if (entry.users) retired.add(entry)
-    else revoke(entry)
+function revokeEntry(store: CacheStore, entry: Entry): void {
+  activateEntry(store, entry)
+  if (entry.value) {
+    URL.revokeObjectURL(entry.value.url)
   }
+  entry.value = undefined
+  store.retired.delete(entry)
+}
 
-  function park(entry: Entry) {
-    if (entry.users || entry.controller.signal.aborted) return
-    idle.add(entry)
-    idleBytes += entry.bytes
-    while (idle.size > maxEntries || idleBytes > maxBytes) {
-      const oldest = idle.keys().next().value
-      if (!oldest) break
-      discard(oldest)
+function discardEntry(store: CacheStore, entry: Entry): void {
+  if (entry.controller.signal.aborted) {
+    return
+  }
+  if (store.entries.get(entry.choice.id) === entry) {
+    store.entries.delete(entry.choice.id)
+  }
+  entry.controller.abort()
+  entry.result.reject(entry.controller.signal.reason)
+  if (entry.users > 0) {
+    store.retired.add(entry)
+  } else {
+    revokeEntry(store, entry)
+  }
+}
+
+function parkEntry(store: CacheStore, entry: Entry): void {
+  if (entry.users > 0 || entry.controller.signal.aborted) {
+    return
+  }
+  store.idle.add(entry)
+  store.idleBytes += entry.bytes
+  while (store.idle.size > store.maxEntries || store.idleBytes > store.maxBytes) {
+    const oldest = store.idle.keys().next().value
+    if (!oldest) {
+      break
     }
+    discardEntry(store, oldest)
   }
+}
 
-  function loadEntry(entry: Entry) {
-    void Effect.runPromise(permits.withPermit(Effect.tryPromise({
-      try: (signal) => load(entry.choice, signal),
-      catch: (error) => error,
-    })), { signal: entry.controller.signal }).then((thumbnail) => {
-      entry.controller.signal.throwIfAborted()
+function createLease(store: CacheStore, entry: Entry): ThumbnailLease {
+  let released = false
+  return {
+    value: entry.value,
+    ready: entry.result.promise,
+    release() {
+      if (released) {
+        return
+      }
+      released = true
+      entry.users--
+      if (entry.controller.signal.aborted && entry.users === 0) {
+        revokeEntry(store, entry)
+      } else {
+        parkEntry(store, entry)
+      }
+    },
+  }
+}
+
+function loadCacheEntry(options: {
+  store: CacheStore
+  entry: Entry
+  limiter: ReturnType<typeof createConcurrencyLimiter>
+  load: (choice: WallpaperChoice, signal: AbortSignal) => Promise<ThumbnailBlob>
+  isDisposed: () => boolean
+}): void {
+  const { store, entry, limiter, load, isDisposed } = options
+  void limiter
+    .run((runSignal) => load(entry.choice, runSignal), entry.controller.signal)
+    .then((thumbnail) => {
+      if (entry.controller.signal.aborted || isDisposed()) {
+        return
+      }
       entry.value = { url: URL.createObjectURL(thumbnail.blob), width: thumbnail.width, height: thumbnail.height }
-      activate(entry)
+      activateEntry(store, entry)
       entry.bytes = thumbnail.blob.size
       entry.result.resolve(entry.value)
-      park(entry)
-    }).catch((error: unknown) => {
-      entry.result.reject(error)
-      discard(entry)
+      parkEntry(store, entry)
     })
+    .catch((error: unknown) => {
+      entry.result.reject(error)
+      discardEntry(store, entry)
+    })
+}
+
+export function createThumbnailCache(
+  load: (choice: WallpaperChoice, signal: AbortSignal) => Promise<ThumbnailBlob>,
+  options: ThumbnailCacheOptions = {},
+): ThumbnailCache {
+  const limiter = createConcurrencyLimiter(options.concurrency ?? 2)
+  const signal = options.signal
+  const store: CacheStore = {
+    entries: new Map<string, Entry>(),
+    retired: new Set<Entry>(),
+    idle: new Set<Entry>(),
+    idleBytes: 0,
+    maxEntries: options.maxEntries ?? 48,
+    maxBytes: options.maxBytes ?? 8 * 1024 * 1024,
   }
+  let disposed = false
+  const isDisposed = () => disposed
 
   function acquire(choice: WallpaperChoice): ThumbnailLease {
-    if (disposed) throw new DOMException("Thumbnail cache is disposed.", "AbortError")
-    let entry = entries.get(choice.id)
+    if (disposed) {
+      throw new DOMException("Thumbnail cache is disposed.", "AbortError")
+    }
+    let entry = store.entries.get(choice.id)
     if (entry && !sameWallpaper(entry.choice, choice)) {
-      discard(entry)
+      discardEntry(store, entry)
       entry = undefined
     }
     if (!entry) {
-      entry = { choice: { ...choice }, controller: new AbortController(), result: Promise.withResolvers<Thumbnail>(), users: 0, bytes: 0 }
-      loadEntry(entry)
+      entry = createCacheEntry(choice)
+      loadCacheEntry({ store, entry, limiter, load, isDisposed })
     }
-    const current = entry
-    activate(current)
-    current.users++
-    entries.set(choice.id, current)
-    let released = false
-    return {
-      value: current.value,
-      ready: current.result.promise,
-      release() {
-        if (released) return
-        released = true
-        current.users--
-        if (current.controller.signal.aborted && !current.users) revoke(current)
-        else park(current)
-      },
+    activateEntry(store, entry)
+    entry.users++
+    store.entries.set(choice.id, entry)
+    return createLease(store, entry)
+  }
+
+  function dispose(): void {
+    if (disposed) {
+      return
+    }
+    disposed = true
+    signal?.removeEventListener("abort", dispose)
+    for (const entry of [...store.entries.values(), ...store.retired]) {
+      discardEntry(store, entry)
+      revokeEntry(store, entry)
     }
   }
 
-  function dispose() {
-    if (disposed) return
-    disposed = true
-    signal?.removeEventListener("abort", dispose)
-    for (const entry of [...entries.values(), ...retired]) {
-      discard(entry)
-      revoke(entry)
-    }
-  }
   signal?.addEventListener("abort", dispose, { once: true })
-  if (signal?.aborted) dispose()
+  if (signal?.aborted) {
+    dispose()
+  }
 
   return {
     acquire,
-    peek(choice: WallpaperChoice) {
-      const entry = entries.get(choice.id)
+    peek(choice: WallpaperChoice): CachedThumbnail | undefined {
+      const entry = store.entries.get(choice.id)
       return entry && sameWallpaper(entry.choice, choice) ? entry.value : undefined
     },
-    retain(choices: readonly WallpaperChoice[]) {
+    retain(choices: readonly WallpaperChoice[]): void {
       const available = new Map(choices.map((choice) => [choice.id, choice]))
-      for (const entry of entries.values()) {
-        if (!sameWallpaper(entry.choice, available.get(entry.choice.id))) discard(entry)
+      for (const entry of store.entries.values()) {
+        if (!sameWallpaper(entry.choice, available.get(entry.choice.id))) {
+          discardEntry(store, entry)
+        }
       }
     },
     dispose,
