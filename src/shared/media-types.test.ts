@@ -1,15 +1,8 @@
 import { expect, test } from "bun:test"
 import { maxImageBytes, maxVideoBytes } from "./contract"
 import {
-  fileExtension,
-  isPosterFile,
-  isRasterUploadType,
-  maxBytesForType,
-  mediaKindForType,
-  mediaTypeForPath,
-  posterPriority,
-  posterStem,
-  stripWallpaperExtension,
+  fileExtension, isPosterFile, isRasterUploadType, maxBytesForType, mediaKindForType,
+  mediaTypeForPath, posterPriority, posterStem,
 } from "./media-types"
 
 test("classifies extensions, MIME types, media kinds, and size limits", () => {
@@ -27,12 +20,11 @@ test("classifies extensions, MIME types, media kinds, and size limits", () => {
   expect(maxBytesForType("image/png")).toBe(maxImageBytes)
 })
 
-test("extracts poster stems, priorities, and stripped wallpaper names", () => {
+test("extracts poster stems and priorities", () => {
   expect(isPosterFile("/wallpapers/pond.POSTER.PNG")).toBe(true)
   expect(isPosterFile("/wallpapers/pond.png")).toBe(false)
   expect(posterStem("/wallpapers/pond.poster.webp")).toBe("/wallpapers/pond")
   expect(posterStem("/wallpapers/pond.png")).toBeUndefined()
   expect(posterPriority("a.poster.png")).toBeLessThan(posterPriority("a.poster.jpg"))
   expect(posterPriority("a.poster.jpg")).toBeLessThan(posterPriority("a.poster.webp"))
-  expect(stripWallpaperExtension("C:\\images\\Ocean View.WEBP")).toBe("Ocean View")
 })

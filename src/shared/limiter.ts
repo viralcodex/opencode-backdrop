@@ -1,24 +1,14 @@
 import { abortReason, WallpaperError } from "./wallpaper-error"
 
-type Waiter = {
-  resolve: () => void
-  reject: (reason: unknown) => void
-  signal: AbortSignal
-  onAbort: () => void
-}
+type Waiter = { resolve: () => void; signal: AbortSignal; onAbort: () => void }
 
-export interface ConcurrencyLimiterOptions {
-  maxQueue?: number
-}
+export interface ConcurrencyLimiterOptions { maxQueue?: number }
 
 export interface ConcurrencyLimiter {
   run<T>(task: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<T>
 }
 
-export function createConcurrencyLimiter(
-  limit: number,
-  options: ConcurrencyLimiterOptions = {},
-): ConcurrencyLimiter {
+export function createConcurrencyLimiter(limit: number, options: ConcurrencyLimiterOptions = {}): ConcurrencyLimiter {
   const maxConcurrent = Math.max(1, limit)
   const maxQueue = options.maxQueue ?? Number.POSITIVE_INFINITY
   let active = 0
@@ -46,9 +36,7 @@ export function createConcurrencyLimiter(
     }
     await new Promise<void>((resolve, reject) => {
       const waiter: Waiter = {
-        resolve,
-        reject,
-        signal,
+        resolve, signal,
         onAbort() {
           const index = queue.indexOf(waiter)
           if (index !== -1) {
