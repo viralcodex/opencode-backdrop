@@ -7,7 +7,7 @@ Local wallpapers for OpenCode Desktop (Rune and Electron)
 Add to your opencode rune plugins:
 
 ```sh
-opencode plugin add 'github:viralcodex/opencode-backdrop#v0.5.1'
+opencode plugin add 'github:viralcodex/opencode-backdrop#v0.5.2'
 ```
 
 or
