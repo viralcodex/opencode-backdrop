@@ -1,7 +1,13 @@
 node_modules/
 dist/*
-!dist/gui-experimental.cjs
+!dist/rune/
+dist/rune/*
+!dist/rune/plugin.toml
+!dist/rune/*.js
+!dist/rune/locales/
+!dist/rune/icons/
 .turbo/
 *.tsbuildinfo
 *.tgz
 .DS_Store
+showcase/

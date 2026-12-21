@@ -1,65 +1,41 @@
 # OpenCode Backdrop
 
-<p>Use your own wallpapers in OpenCode Desktop.</p>
-
+Local wallpapers for OpenCode Desktop, Rune 2.6.4 or later, plugin contract 1.22.
 <img alt="Wallpaper preview" src="https://github.com/user-attachments/assets/8d1626f2-7048-496c-8aa9-7745f19e1531" />
-
-https://github.com/user-attachments/assets/72617017-5f4d-4153-94dd-635d6eaea54d
 
 ## Install
 
-```sh
-opencode plugin add 'github:viralcodex/opencode-backdrop#v0.4.0'
-```
-
-This installs the plugin globally. Alternatively, add it to your global `opencode.json` or `opencode.jsonc`, keeping any existing plugins. Do not add it to `cli.json`.
-
-```jsonc
-{
-  "$schema": "https://opencode.ai/config.json",
-  "plugins": ["github:viralcodex/opencode-backdrop#v0.4.0"],
-}
-```
+From this checkout with Bun 1.4.4, run `bun install` then `bun run install:rune`. This builds `dist/rune` and links it
+into the stable plugins directory, `~/Library/Application Support/rune-opencode.stable/plugins/wallpaper` on macOS.
+Open **Settings > Extensions > Plugins** and approve trust again whenever plugin files change.
+The `./gui-experimental` export points to `dist/rune/plugin.toml`, not an Electron bundle.
+Use `--plugins-dir /absolute/path/to/plugins` for another profile, `RUNE_DIRS_ROOT` for isolated development, or `--copy`
+to install a copy. The installer refuses to replace unrelated plugins or copied installations.
+Older Electron users must use `opencode plugin add 'github:viralcodex/opencode-backdrop#v0.4.0'`.
 
 ## Use
-Images and HTML (WebGL self-contained animated wallpapers) must be non-empty and no larger than 8 MiB and videos can be up to 256 MiB.
 
-1. Open **Settings > Wallpapers**.
-2. Choose **Change folder** to use a local folder, or **+** to upload an image.
-3. Select a wallpaper and adjust tint, brightness and fit.
-
-## Features
-1. Use `/wallpaper` in chat to switch images or turn wallpaper off.
-2. Folders support PNG, JPEG, WebP, SVG, GIF, APNG, MP4, WebM, and self-contained HTML, including subfolders.
-3. Uploads support PNG, JPEG, WebP, GIF and APNG. Add video and HTML through the wallpaper folder.
-4. Videos play muted and loop continuously. MP4 with H.264 is recommended; other codecs depend on Desktop support.
-5. HTML wallpapers run in a sandbox without access to the OpenCode interface or local storage. <i>(CSP blocks external scripts, styles, assets, and fetch requests. Add only from trusted sources.)</i>
-6. Turn **Wallpaper slideshow** on to cycle through all wallpapers in gallery order, regardless of the gallery filter.
-7. Choose **Fade** and set **Display time** in seconds, from 5 to 86400. The default is 60 seconds.
-
-## Optional folder configuration
-
-You can set an initial folder with an absolute path instead of choosing one in Settings:
-
-```jsonc
-{
-  "$schema": "https://opencode.ai/config.json",
-  "plugins": [
-    {
-      "package": "github:viralcodex/opencode-backdrop#v0.4.0",
-      "options": { "folder": "/absolute/path/to/wallpapers" },
-    },
-  ],
-}
-```
-
-The folder chosen in Settings takes precedence over this option.
+Open **Settings > Wallpapers**, choose a folder or upload an image, then adjust tint, brightness and fit.
+Use `/wallpaper` in chat to switch wallpapers or turn them off. Slideshow follows gallery order with an optional fade
+and a display time of 5–86400 seconds, defaulting to 60.
+- Folders support PNG, JPEG, WebP, SVG, GIF, APNG, MP4, WebM and self-contained HTML, including subfolders.
+- Uploads support PNG, JPEG, WebP, GIF and APNG. Add videos and HTML through the folder.
+- Images and HTML must be non-empty and at most 8 MiB. Videos allow 256 MiB and loop muted.
+- Static images load into the shader. Live wallpapers stream from a hidden browser at about 60 fps.
+  Use Chrome, Chromium, Edge or Brave, or set `OPENCODE_WALLPAPER_BROWSER` for another Chromium browser;
+  otherwise the plugin uses a `.poster.*` image or the first frame.
+- HTML has no network access or external assets. Use only trusted, self-contained wallpapers.
+- Streaming pauses when the window is hidden. The browser quits a minute after the last live wallpaper stops.
+Permissions: `shaders` draws behind content while protecting the sidebar, `process` runs a Node.js or Bun helper
+for local files, and `network` provides loopback HTTP and WebSocket. Settings and Automations stay plain.
 
 ## Development
 
-Use Bun 1.4.4, as pinned in `package.json`.
-
 ```sh
-bun run check
-bun run test:storage /path/to/opencode
+bun run check        # Typecheck, lint, build, tests and package verification
+bun run build:rune   # Build dist/rune
+bun run test:rune    # Installation paths and native plugin contract
+bun run test:node    # Catalog behavior under Node.js
 ```
+Preview with `opencode-desktop --plugin-dir dist/rune --wallpaper-folder /path/to/wallpapers --wallpaper-preview <name>`.
+Add `--wallpaper-preview-tint <0-100>` or `--wallpaper-preview-settings 1` as needed.
