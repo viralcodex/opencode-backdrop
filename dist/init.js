@@ -16,15 +16,40 @@ const WALLPAPER_OFF_ID = "off";
 const WALLPAPER_EXT_RE = /\.(?:png|jpe?g|webp|svg|gif|apng|mp4|webm|html?)$/i;
 
 const DEFAULT_PREFS = Object.freeze({
-  enabled: false, preset: "", images: [], tint: 80, brightness: 100, fit: "cover",
+  enabled: false, preset: "", images: [], tint: 80, brightness: 100, blur: 0, fit: "cover",
   slideshow: false, duration: 60, transition: "fade",
 });
 
-// Uniform layout (15 floats, shared by WALLPAPER_SHADER and SIDEBAR_GUARD_SHADER):
+// Uniform layout (16 floats, shared by WALLPAPER_SHADER and SIDEBAR_GUARD_SHADER):
 // 0 tint (0..1), 1 brightness, 2 crossfade, 3..5 bg-base RGB, 6..7 keepLo/keepHi,
-// 8..10 surface-1 RGB, 11..13 text-strong RGB, 14 isHome (1 on home/draft, 0 on session).
+// 8..10 surface-1 RGB, 11..13 text-strong RGB, 14 isHome (1 on home/draft, 0 on session), 15 blur (0..20pt).
 // Colors come from theme uniforms rather than sampled gutter pixels so partial scroll repaints never flicker.
 const WALLPAPER_SHADER = `
+fn sample_wall(uv: vec2<f32>) -> vec4<f32> {
+  let clamped = clamp(uv, vec2<f32>(0.0005), vec2<f32>(0.9995));
+  let mix_t = rune_param(2u);
+  if (mix_t >= 0.999) { return rune_tex1_srgb(clamped); }
+  if (mix_t <= 0.001) { return rune_tex0_srgb(clamped); }
+  return mix(rune_tex0_srgb(clamped), rune_tex1_srgb(clamped), mix_t);
+}
+
+// 17-tap golden-angle Vogel disk Gaussian blur (zero extra taps when blur == 0).
+fn sample_wall_blurred(uv: vec2<f32>) -> vec4<f32> {
+  let radius = rune_param(15u);
+  if (radius <= 0.01) { return sample_wall(uv); }
+  let px = vec2<f32>(radius * u_rune.scale) / max(u_rune.pixel_size, vec2<f32>(1.0));
+  var sum = sample_wall(uv);
+  var total = 1.0;
+  for (var i = 0u; i < 16u; i += 1u) {
+    let t = sqrt((f32(i) + 0.5) / 16.0);
+    let a = f32(i) * 2.3999632;
+    let w = exp(-2.5 * t * t);
+    sum += sample_wall(uv + vec2<f32>(cos(a), sin(a)) * (t * px)) * w;
+    total += w;
+  }
+  return sum / total;
+}
+
 fn is_wordmark_shade(uv: vec2<f32>, bg: vec3<f32>, surface1: vec3<f32>) -> bool {
   let raw = rune_sample(uv);
   if (raw.a < 0.999) { return false; }
@@ -75,23 +100,27 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
   let src = rune_to_srgb(raw).rgb;
   let bg = vec3<f32>(rune_param(3u), rune_param(4u), rune_param(5u));
   let d = distance(src, bg);
-  let wall = mix(rune_tex0_srgb(in.uv), rune_tex1_srgb(in.uv), rune_param(2u));
-  let lit = clamp(wall.rgb * rune_param(1u), vec3<f32>(0.0), vec3<f32>(1.0));
-  let base = mix(bg, lit, wall.a * (1.0 - rune_param(0u)));
   let keep = smoothstep(rune_param(6u), rune_param(7u), d);
-  var fg = src;
+  var is_wordmark = false;
   // On home/draft, lift only thick blocky wordmark strokes toward text-strong (never 1px borders or small icons).
   if (rune_param(14u) > 0.5 && keep > 0.5 && in.uv.y < 0.65) {
     let surface1 = vec3<f32>(rune_param(8u), rune_param(9u), rune_param(10u));
-    if (is_wordmark_shade(in.uv, bg, surface1) && in_wordmark_block(in.uv, bg, surface1)) {
-      let dark = (bg.r + bg.g + bg.b) < 1.5;
-      let luma = (src.r + src.g + src.b) / 3.0;
-      let bg_luma = (bg.r + bg.g + bg.b) / 3.0;
-      let step = select(bg_luma - luma, luma - bg_luma, dark);
-      let text_strong = vec3<f32>(rune_param(11u), rune_param(12u), rune_param(13u));
-      let strength = clamp((step - 0.010) / 0.055, 0.0, 1.0);
-      fg = mix(base, text_strong, mix(0.28, 0.85, strength));
-    }
+    is_wordmark = is_wordmark_shade(in.uv, bg, surface1) && in_wordmark_block(in.uv, bg, surface1);
+  }
+  // Skip wallpaper texture + blur taps completely for opaque UI pixels (sidebar, cards, text, icons).
+  if (keep >= 0.999 && !is_wordmark) { return raw; }
+  let wall = sample_wall_blurred(in.uv);
+  let lit = clamp(wall.rgb * rune_param(1u), vec3<f32>(0.0), vec3<f32>(1.0));
+  let base = mix(bg, lit, wall.a * (1.0 - rune_param(0u)));
+  var fg = src;
+  if (is_wordmark) {
+    let dark = (bg.r + bg.g + bg.b) < 1.5;
+    let luma = (src.r + src.g + src.b) / 3.0;
+    let bg_luma = (bg.r + bg.g + bg.b) / 3.0;
+    let step = select(bg_luma - luma, luma - bg_luma, dark);
+    let text_strong = vec3<f32>(rune_param(11u), rune_param(12u), rune_param(13u));
+    let strength = clamp((step - 0.010) / 0.055, 0.0, 1.0);
+    fg = mix(base, text_strong, mix(0.28, 0.85, strength));
   }
   let layered = clamp(base + (src - bg), vec3<f32>(0.0), vec3<f32>(1.0));
   return rune_from_srgb(vec4<f32>(mix(layered, fg, keep), 1.0));
@@ -175,7 +204,7 @@ function normalizePreferences(raw) {
     typeof item.name === "string" && typeof item.image === "string" && item.image.length > 0) : [];
   return {
     enabled: Boolean(src.enabled), preset: typeof src.preset === "string" ? src.preset : "", images,
-    tint: bounded("tint", 0, 100), brightness: bounded("brightness", 25, 150),
+    tint: bounded("tint", 0, 100), brightness: bounded("brightness", 25, 150), blur: bounded("blur", 0, 20),
     fit: src.fit === "contain" ? "contain" : "cover",
     slideshow: Boolean(src.slideshow),
     duration: bounded("duration", SLIDESHOW_MIN, SLIDESHOW_MAX),
@@ -414,7 +443,7 @@ module.exports = plugin.defineWindow(function (ctx) {
     const kind = routeKind();
     const isHome = kind === "home" || kind === "draft" ? 1 : 0;
     return [clamp(prefs.tint / 100, 0, 1), clamp(prefs.brightness / 100, 0.25, 1.5), clamp(fadeMix, 0, 1)]
-      .concat(themeBackground, [isHome]);
+      .concat(themeBackground, [isHome, clamp(prefs.blur, 0, 20)]);
   }
 
   function withdrawShader() {
@@ -938,7 +967,7 @@ module.exports = plugin.defineWindow(function (ctx) {
   // --- UI helpers ---
   const mediaLabel = (item) => ({ video: "Video", html: "HTML" })[item.kind] || "Live";
 
-  function renderSlider(key, value, min, max, step, onChange) {
+  function renderSlider(key, value, min, max, step, onChange, unit) {
     const pct = clamp((value - min) / (max - min), 0, 1);
     const stepButton = (dir) =>
       ui.button({
@@ -974,7 +1003,7 @@ module.exports = plugin.defineWindow(function (ctx) {
         ],
       ),
       stepButton(1),
-      ui.text(String(value) + "%", {
+      ui.text(String(value) + (unit || "%"), {
         key: key + "-val", w: 44, size: 13, color: "text-weak", tabular: true, textAlign: "end",
       }),
     ]);
@@ -1068,6 +1097,7 @@ module.exports = plugin.defineWindow(function (ctx) {
       { id: "wallpaper-slideshow", title: t("slideshow.title"), keywords: "wallpaper slideshow cycle duration fade" },
       { id: "wallpaper-tint", title: t("tint.title"), keywords: "wallpaper tint opacity contrast" },
       { id: "wallpaper-brightness", title: t("brightness.title"), keywords: "wallpaper brightness dark light" },
+      { id: "wallpaper-blur", title: t("blur.title"), keywords: "wallpaper blur soft frost glass" },
     ],
     render: () => {
       [redraw, prefsStore, catalogStore, durationEditor].forEach((signal) => signal.Version());
@@ -1169,6 +1199,8 @@ module.exports = plugin.defineWindow(function (ctx) {
           settingsRow("tint", renderSlider("tint", prefs.tint, 0, 100, 5, (value) => setPref("tint", value))),
           settingsRow("brightness", renderSlider("brightness", prefs.brightness,
             25, 150, 5, (value) => setPref("brightness", value))),
+          settingsRow("blur", renderSlider("blur", prefs.blur,
+            0, 20, 1, (value) => setPref("blur", value), "px")),
         ]),
       ]);
     },

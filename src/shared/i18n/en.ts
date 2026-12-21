@@ -46,6 +46,8 @@ const en = {
   "tint.description": "Theme-colored shade over the image. More tint improves text contrast.",
   "brightness.title": "Wallpaper brightness",
   "brightness.description": "Adjust the image brightness without changing text or controls.",
+  "blur.title": "Wallpaper blur",
+  "blur.description": "Soften the wallpaper behind text and controls.",
   "fit.title": "Image fit", "fit.cover": "Fill background", "fit.contain": "Show whole image",
   "slideshow.title": "Wallpaper slideshow",
   "slideshow.description": "Cycle through all wallpapers in gallery order. Add at least two wallpapers to start.",
