@@ -14,6 +14,7 @@ const SLIDER_THUMB_W = 14;
 const MAX_TEXTURE_SIZE = 3840;
 const THUMB_TEXTURE_SIZE = 360;
 const FADE_SECONDS = 0.8;
+const SIDE_PANEL_CLIP_PAD = 12; // 8pt outer right inset + half the 8pt gutter between main and side panels.
 const WALLPAPER_OFF_ID = "off";
 const WALLPAPER_EXT_RE = /\.(?:png|jpe?g|webp|svg|gif|apng|mp4|webm|html?)$/i;
 
@@ -22,9 +23,10 @@ const DEFAULT_PREFS = Object.freeze({
   slideshow: false, duration: 60, transition: "fade",
 });
 
-// Uniform layout (16 floats, shared by WALLPAPER_SHADER and SIDEBAR_GUARD_SHADER):
+// Uniform layout (17 floats, shared by WALLPAPER_SHADER and SIDEBAR_GUARD_SHADER):
 // 0 tint (0..1), 1 brightness, 2 crossfade, 3..5 bg-base RGB, 6..7 keepLo/keepHi,
-// 8..10 surface-1 RGB, 11..13 text-strong RGB, 14 isHome (1 on home/draft, 0 on session), 15 blur (0..20pt).
+// 8..10 surface-1 RGB, 11..13 text-strong RGB, 14 isHome (1 on home/draft, 0 on session),
+// 15 blur (0..20pt), 16 rightClip (open right side-panel width in logical pt, 0 when closed).
 // Colors come from theme uniforms rather than sampled gutter pixels so partial scroll repaints never flicker.
 const WALLPAPER_SHADER = `
 fn sample_wall(uv: vec2<f32>) -> vec4<f32> {
@@ -40,13 +42,16 @@ fn sample_wall_blurred(uv: vec2<f32>) -> vec4<f32> {
   let radius = rune_param(15u);
   if (radius <= 0.01) { return sample_wall(uv); }
   let px = vec2<f32>(radius * u_rune.scale) / max(u_rune.pixel_size, vec2<f32>(1.0));
+  let mix_t = rune_param(2u);
   var sum = sample_wall(uv);
   var total = 1.0;
   for (var i = 0u; i < 16u; i += 1u) {
     let t = sqrt((f32(i) + 0.5) / 16.0);
     let a = f32(i) * 2.3999632;
     let w = exp(-2.5 * t * t);
-    sum += sample_wall(uv + vec2<f32>(cos(a), sin(a)) * (t * px)) * w;
+    let p = clamp(uv + vec2<f32>(cos(a), sin(a)) * (t * px), vec2<f32>(0.0005), vec2<f32>(0.9995));
+    // Branchless mix avoids Apple AGX compiler CFG blow-up when unrolling the 16-tap loop.
+    sum += mix(rune_tex0_srgb(p), rune_tex1_srgb(p), mix_t) * w;
     total += w;
   }
   return sum / total;
@@ -69,13 +74,12 @@ fn is_wordmark_shade(uv: vec2<f32>, bg: vec3<f32>, surface1: vec3<f32>) -> bool 
   return step > 0.010 && step < 0.088;
 }
 
-fn span(uv: vec2<f32>, delta: vec2<f32>, bg: vec3<f32>, s1: vec3<f32>) -> bool {
-  return is_wordmark_shade(uv + delta * 0.5, bg, s1) && is_wordmark_shade(uv + delta, bg, s1);
-}
-
 fn has_span(uv: vec2<f32>, delta: vec2<f32>, bg: vec3<f32>, s1: vec3<f32>) -> bool {
-  return span(uv, delta, bg, s1) || span(uv, -delta, bg, s1)
-    || (span(uv, delta * 0.5, bg, s1) && span(uv, -delta * 0.5, bg, s1));
+  let p1 = is_wordmark_shade(uv + delta * 0.5, bg, s1);
+  let m1 = is_wordmark_shade(uv - delta * 0.5, bg, s1);
+  return (p1 && m1)
+    || (p1 && is_wordmark_shade(uv + delta, bg, s1))
+    || (m1 && is_wordmark_shade(uv - delta, bg, s1));
 }
 
 // Wordmark bars are >=11pt thick and >=33pt long; requiring >=7pt thickness in both axes and >=20pt
@@ -90,10 +94,25 @@ fn in_wordmark_block(uv: vec2<f32>, bg: vec3<f32>, surface1: vec3<f32>) -> bool 
     || has_span(uv, vec2<f32>(0.0, 20.0 * px.y), bg, surface1);
 }
 
+fn is_bg(uv: vec2<f32>, bg: vec3<f32>) -> bool {
+  let raw = rune_sample(uv);
+  return raw.a >= 0.999 && distance(rune_to_srgb(raw).rgb, bg) <= 0.0025;
+}
+
+fn touches_bg(uv: vec2<f32>, bg: vec3<f32>) -> bool {
+  let step = vec2<f32>(u_rune.scale) / max(u_rune.pixel_size, vec2<f32>(1.0));
+  return is_bg(uv + vec2<f32>(step.x, 0.0), bg) || is_bg(uv - vec2<f32>(step.x, 0.0), bg)
+    || is_bg(uv + vec2<f32>(0.0, step.y), bg) || is_bg(uv - vec2<f32>(0.0, step.y), bg);
+}
+
+const AA_MAX_DELTA: f32 = 0.42; // Max channel delta from bg-base treated as an anti-aliased glyph/icon fringe.
+
 @fragment
 fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
   let raw = rune_sample(in.uv);
-  if (raw.a < 0.999) { return raw; }
+  // Keep transparent pixels and the right side panel (Context, Changes, Files, Browser, Terminal) plain.
+  let right_clip = rune_param(16u);
+  if (raw.a < 0.999 || (right_clip > 0.5 && (1.0 - in.uv.x) * u_rune.size.x <= right_clip)) { return raw; }
   let src = rune_to_srgb(raw).rgb;
   let bg = vec3<f32>(rune_param(3u), rune_param(4u), rune_param(5u));
   let d = distance(src, bg);
@@ -104,11 +123,20 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let surface1 = vec3<f32>(rune_param(8u), rune_param(9u), rune_param(10u));
     is_wordmark = is_wordmark_shade(in.uv, bg, surface1) && in_wordmark_block(in.uv, bg, surface1);
   }
-  // Skip wallpaper texture + blur taps completely for opaque UI pixels (sidebar, cards, text, icons).
-  if (keep >= 0.999 && !is_wordmark) { return raw; }
+  let delta = src - bg;
+  let max_delta = max(abs(delta.r), max(abs(delta.g), abs(delta.b)));
+  let aa_fringe = keep >= 0.999 && !is_wordmark && max_delta < AA_MAX_DELTA && touches_bg(in.uv, bg);
+  // Skip wallpaper texture + blur taps completely for opaque UI pixels (sidebar, cards, solid text).
+  if (keep >= 0.999 && !is_wordmark && !aa_fringe) { return raw; }
   let wall = sample_wall_blurred(in.uv);
   let lit = clamp(wall.rgb * rune_param(1u), vec3<f32>(0.0), vec3<f32>(1.0));
   let base = mix(bg, lit, wall.a * (1.0 - rune_param(0u)));
+  if (aa_fringe) {
+    // Re-composite anti-aliased glyph/icon fringes over the wallpaper instead of leaving dark bg halos.
+    let a = clamp(max_delta / AA_MAX_DELTA, 0.0, 1.0);
+    let fg_est = clamp(bg + delta / max(a, 0.001), vec3<f32>(0.0), vec3<f32>(1.0));
+    return rune_from_srgb(vec4<f32>(mix(base, fg_est, a), 1.0));
+  }
   var fg = src;
   if (is_wordmark) {
     let step = luma_step(src, bg);
@@ -116,7 +144,7 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let strength = clamp((step - 0.010) / 0.055, 0.0, 1.0);
     fg = mix(base, text_strong, mix(0.28, 0.85, strength));
   }
-  let layered = clamp(base + (src - bg), vec3<f32>(0.0), vec3<f32>(1.0));
+  let layered = clamp(base + delta, vec3<f32>(0.0), vec3<f32>(1.0));
   return rune_from_srgb(vec4<f32>(mix(layered, fg, keep), 1.0));
 }
 `;
@@ -431,11 +459,20 @@ module.exports = plugin.defineWindow(function (ctx) {
   const cancelTask = (timer) => { if (timer !== null) { task.cancel(timer); } };
   const withdraw = (contribution) => { if (contribution) { contribution.Withdraw(); } };
 
+  let sideClip = 0;
+  function sidePanelClip() {
+    if (routeKind() !== "session" || (Layout.Narrow && Layout.Narrow()) || !(Layout.RegionOpen && Layout.SideWidth && Layout.RegionOpen())) {
+      return 0;
+    }
+    const width = Layout.SideWidth();
+    return typeof width === "number" && Number.isFinite(width) && width > 0 ? width + SIDE_PANEL_CLIP_PAD : 0;
+  }
+
   function shaderUniforms() {
     const prefs = getPrefs();
     const isHome = ["home", "draft"].includes(routeKind()) ? 1 : 0;
     return [clamp(prefs.tint / 100, 0, 1), clamp(prefs.brightness / 100, 0.25, 1.5), clamp(fadeMix, 0, 1)]
-      .concat(themeBackground, [isHome, clamp(prefs.blur, 0, 20)]);
+      .concat(themeBackground, [isHome, clamp(prefs.blur, 0, 20), sidePanelClip()]);
   }
 
   function withdrawShader() {
@@ -925,6 +962,7 @@ module.exports = plugin.defineWindow(function (ctx) {
     order: -100,
     render: (_view, props) => {
       themeSignal.Version();
+      let shaderDirty = false;
       const base = parseHexColor(Theme.Resolve("bg-base"));
       if (base) {
         const surface1 = parseHexColor(Theme.Resolve("surface-1")) || base;
@@ -934,9 +972,15 @@ module.exports = plugin.defineWindow(function (ctx) {
         const next = base.concat([0.0005, 0.0025], surface1, textStrong);
         if (!themeBackground || themeBackground.join(",") !== next.join(",")) {
           themeBackground = next;
-          task.defer(applyShader);
+          shaderDirty = true;
         }
       }
+      const nextSideClip = sidePanelClip();
+      if (nextSideClip !== sideClip) {
+        sideClip = nextSideClip;
+        shaderDirty = true;
+      }
+      if (shaderDirty) { task.defer(applyShader); }
       if (props && props.width > 0 && props.height > 0) {
         windowWidth = props.width;
         windowHeight = props.height;
