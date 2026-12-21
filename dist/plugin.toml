@@ -54,3 +54,10 @@ page = "wallpaper"
 title = "Wallpaper brightness"
 description = "Adjust the image brightness without changing text or controls."
 keywords = "wallpaper brightness contrast dark light"
+
+[[settings_search]]
+id = "wallpaper-blur"
+page = "wallpaper"
+title = "Wallpaper blur"
+description = "Soften the wallpaper behind text and controls."
+keywords = "wallpaper blur soft frost glass"

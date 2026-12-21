@@ -84,7 +84,7 @@ const harness = `(async () => {
   const prefs = stores.get("preferences"); prefs.Set({ ...prefs.Get(), fit: "contain" }); await tick();
   const beforeDispose = log.filter((line) => line.startsWith("release "));
   route = { kind: "home" }; routeChanged.Fire(route); const onHome = liveShaders().length;
-  prefs.Set({ ...prefs.Get(), preset: "upload:second", images: [image, {
+  prefs.Set({ ...prefs.Get(), blur: 12, preset: "upload:second", images: [image, {
     id: "upload:second", name: "second.png", image: "data:image/png;base64,second" }] });
   await tick();
   const switchedTexture = liveShaders().find((s) => s.target === "content").spec.textures[1].image.id;
@@ -133,6 +133,7 @@ test("native plugin draws content with a sidebar guard, hidden in Settings", asy
   const lastUniforms = numbers(registered.lastUniforms), pageKeys = strings(registered.pageKeys)
   expect(log.filter((line) => !line.startsWith("uniforms "))).toEqual(["release image:2", "release image:1"])
   expect(pageKeys).toContain("sec-gallery")
+  expect(pageKeys).toContain("blur-ctrl")
   expect(pageKeys).not.toContain("sec-preview")
   expect(log).toContain("uniforms 0.086,0.086,0.086")
   // No fixed gutter UV samples: theme uniforms supply stable backgrounds during scrolling.
@@ -145,9 +146,10 @@ test("native plugin draws content with a sidebar guard, hidden in Settings", asy
     }
   }
   expect(shaderSources[0]).toContain("in_wordmark_block")
+  expect(shaderSources[0]).toContain("sample_wall_blurred")
   expect(shaderSources[1]).toContain("rune_param(7u)")
   expect(shaderSources[1]).toContain("2.0 / 255.0")
-  expect(lastUniforms).toHaveLength(15)
+  expect(lastUniforms).toHaveLength(16)
   const [keepLo, keepHi] = lastUniforms.slice(6, 8)
   assert(typeof keepLo === "number" && typeof keepHi === "number")
   expect(keepLo).toBeGreaterThan(0)
@@ -156,4 +158,5 @@ test("native plugin draws content with a sidebar guard, hidden in Settings", asy
   expect(lastUniforms.slice(8, 11)).toEqual([25 / 255, 25 / 255, 25 / 255]) // surface-1
   expect(lastUniforms.slice(11, 14)).toEqual([238 / 255, 238 / 255, 238 / 255]) // text-strong
   expect(lastUniforms[14]).toBe(1) // isHome
+  expect(lastUniforms[15]).toBe(12) // blur
 })
