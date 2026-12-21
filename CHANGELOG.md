@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.3
+
+- Paginate the expanded Settings gallery at 11 wallpapers + `+ Add image` per page (`←` / `1 / N` / `→` / `Show less`) and release off-page thumbnail handles before allocating new ones, keeping live handles capped at 12 so Rune's host image cache never evicts visible thumbnails in large folders.
+
 ## 0.5.2
 
 - Fix "Show more" crashing the Settings page and failing to load SVG thumbnails: downscale raster thumbnails to 360px JPEG on macOS (`/usr/bin/sips`) and rewrite SVG thumbnail `width`/`height` (including `viewBox`-only SVGs) to fit within 360px on all platforms.
