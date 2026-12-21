@@ -1,17 +1,11 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { pipeline } from "node:stream/promises"
-import { Option, Schema } from "effect"
 import type { OpenedWallpaperMedia } from "./catalog"
-import { htmlSandboxCsp, ImageRequest } from "../shared/contract"
+import { htmlSandboxCsp, type ImageRequest } from "../shared/contract"
 import { createConcurrencyLimiter } from "../shared/limiter"
 import { isAbortError, WallpaperError } from "../shared/wallpaper-error"
 
-const decodeImageRequestOption = Schema.decodeUnknownOption(ImageRequest)
-const htmlPermissionsPolicy =
-  "camera=(), microphone=(), geolocation=(), display-capture=(), fullscreen=(), autoplay=()"
-const maxConcurrentMediaStreams = 16
-const maxQueuedMediaRequests = 64
 const rangePattern = /^bytes=(\d*)-(\d*)$/
 
 export type ByteRangeResult =
@@ -21,19 +15,17 @@ export type ByteRangeResult =
 
 function parseSuffixRange(endPart: string, size: number): ByteRangeResult {
   const suffixLength = Number(endPart)
-  if (!Number.isSafeInteger(suffixLength) || suffixLength <= 0) {
-    return { kind: "invalid" }
-  }
-  return { kind: "valid", start: Math.max(0, size - suffixLength), end: size - 1 }
+  return Number.isSafeInteger(suffixLength) && suffixLength > 0
+    ? { kind: "valid", start: Math.max(0, size - suffixLength), end: size - 1 } : { kind: "invalid" }
 }
 
 function parseBoundedRange(startPart: string, endPart: string, size: number): ByteRangeResult {
   const start = Number(startPart)
-  const end = endPart ? Math.min(size - 1, Number(endPart)) : size - 1
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= size) {
+  const requestedEnd = endPart ? Number(endPart) : size - 1
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(requestedEnd) || start > requestedEnd || start >= size) {
     return { kind: "invalid" }
   }
-  return { kind: "valid", start, end }
+  return { kind: "valid", start, end: Math.min(size - 1, requestedEnd) }
 }
 
 export function parseByteRange(header: string | undefined, size: number): ByteRangeResult {
@@ -41,28 +33,22 @@ export function parseByteRange(header: string | undefined, size: number): ByteRa
     return { kind: "none" }
   }
   const match = rangePattern.exec(header)
-  if (!match) {
+  if (!Number.isSafeInteger(size) || size <= 0 || !match) {
     return { kind: "invalid" }
   }
   const startPart = match[1] ?? ""
   const endPart = match[2] ?? ""
-  if (!startPart && !endPart) {
-    return { kind: "invalid" }
-  }
   return startPart ? parseBoundedRange(startPart, endPart, size) : parseSuffixRange(endPart, size)
 }
 
-function tokenForRequest(secret: Buffer, request: typeof ImageRequest.Type): string {
+function tokenForRequest(secret: Buffer, request: ImageRequest): string {
   return createHmac("sha256", secret).update(`${request.id}\0${request.version}`).digest("hex")
 }
 
 function tokensEqual(provided: string, expected: string): boolean {
   const providedBytes = Buffer.from(provided, "utf8")
   const expectedBytes = Buffer.from(expected, "utf8")
-  if (providedBytes.length !== expectedBytes.length) {
-    return false
-  }
-  return timingSafeEqual(providedBytes, expectedBytes)
+  return providedBytes.length === expectedBytes.length && timingSafeEqual(providedBytes, expectedBytes)
 }
 
 function responseHeaders(
@@ -71,26 +57,19 @@ function responseHeaders(
   range: { start: number; end: number; partial: boolean },
 ): Record<string, string | number> {
   const isHtml = type === "text/html"
-  const headers: Record<string, string | number> = {
+  return {
     "Content-Type": isHtml ? "text/html; charset=utf-8" : type,
     "Content-Length": range.end - range.start + 1,
     "Accept-Ranges": "bytes",
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
+    ...(isHtml ? {
+      "Content-Security-Policy": htmlSandboxCsp, "Allow-CSP-From": "*",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=(), display-capture=(), fullscreen=(), autoplay=()",
+      "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin",
+    } : { "Access-Control-Allow-Origin": "*" }),
+    ...(range.partial ? { "Content-Range": `bytes ${range.start}-${range.end}/${size}` } : {}),
   }
-  if (isHtml) {
-    headers["Content-Security-Policy"] = htmlSandboxCsp
-    headers["Allow-CSP-From"] = "*"
-    headers["Permissions-Policy"] = htmlPermissionsPolicy
-    headers["Referrer-Policy"] = "no-referrer"
-    headers["Cross-Origin-Resource-Policy"] = "same-origin"
-  } else {
-    headers["Access-Control-Allow-Origin"] = "*"
-  }
-  if (range.partial) {
-    headers["Content-Range"] = `bytes ${range.start}-${range.end}/${size}`
-  }
-  return headers
 }
 
 export interface WallpaperMediaServerOptions {
@@ -100,34 +79,32 @@ export interface WallpaperMediaServerOptions {
 }
 
 export interface WallpaperMediaServer {
-  source(request: typeof ImageRequest.Type): Promise<string>
+  source(request: ImageRequest): Promise<string>
   dispose(): void
 }
 
-async function serveMediaRequest(options: {
-  request: IncomingMessage
-  response: ServerResponse
+type MediaContext = {
   secret: Buffer
   lifetimeSignal: AbortSignal
   limiter: ReturnType<typeof createConcurrencyLimiter>
-  openMedia: (request: typeof ImageRequest.Type, signal?: AbortSignal) => Promise<OpenedWallpaperMedia>
-}): Promise<void> {
-  const { request, response, secret, lifetimeSignal, limiter, openMedia } = options
+  openMedia: (request: ImageRequest, signal?: AbortSignal) => Promise<OpenedWallpaperMedia>
+}
+async function serveMediaRequest(request: IncomingMessage, response: ServerResponse,
+  context: MediaContext): Promise<void> {
+  const { secret, lifetimeSignal, limiter, openMedia } = context
   const method = request.method ?? ""
   if (method !== "GET" && method !== "HEAD") {
     response.writeHead(404).end()
     return
   }
   const url = new URL(request.url ?? "", "http://127.0.0.1")
-  const parsed = decodeImageRequestOption({
-    id: url.searchParams.get("id"),
-    version: url.searchParams.get("version"),
-  })
-  if (Option.isNone(parsed) || !tokensEqual(url.pathname.slice(1), tokenForRequest(secret, parsed.value))) {
+  const input = {
+    id: url.searchParams.get("id") ?? "", version: url.searchParams.get("version") ?? "",
+  }
+  if (!input.id || !input.version || !tokensEqual(url.pathname.slice(1), tokenForRequest(secret, input))) {
     response.writeHead(404).end()
     return
   }
-  const input = parsed.value
   const clientAbort = new AbortController()
   const onClose = () => {
     if (!response.writableEnded) {
@@ -171,25 +148,16 @@ async function serveMediaRequest(options: {
 }
 
 export async function createWallpaperMediaServer(
-  openMedia: (request: typeof ImageRequest.Type, signal?: AbortSignal) => Promise<OpenedWallpaperMedia>,
+  openMedia: (request: ImageRequest, signal?: AbortSignal) => Promise<OpenedWallpaperMedia>,
   options: WallpaperMediaServerOptions = {},
 ): Promise<WallpaperMediaServer> {
   const secret = randomBytes(32)
   const lifetime = new AbortController()
   const isDisposed = () => lifetime.signal.aborted
-  const limiter = createConcurrencyLimiter(options.maxConcurrent ?? maxConcurrentMediaStreams, {
-    maxQueue: options.maxQueue ?? maxQueuedMediaRequests,
-  })
-
+  const limiter = createConcurrencyLimiter(options.maxConcurrent ?? 16, { maxQueue: options.maxQueue ?? 64 })
+  const context = { secret, lifetimeSignal: lifetime.signal, limiter, openMedia }
   const server = createServer((request, response) => {
-    void serveMediaRequest({
-      request,
-      response,
-      secret,
-      lifetimeSignal: lifetime.signal,
-      limiter,
-      openMedia,
-    }).catch((error: unknown) => {
+    void serveMediaRequest(request, response, context).catch((error: unknown) => {
       if (!isAbortError(error)) {
         options.onError?.(error)
       }
@@ -217,7 +185,7 @@ export async function createWallpaperMediaServer(
   }
 
   return {
-    async source(request: typeof ImageRequest.Type): Promise<string> {
+    async source(request: ImageRequest): Promise<string> {
       if (isDisposed()) {
         throw new WallpaperError("media.unavailable")
       }

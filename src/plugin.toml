@@ -1,0 +1,56 @@
+id = "wallpaper"
+name = "Wallpapers"
+version = "0.4.0"
+contract = "1.22"
+description = "Use your own local wallpapers in OpenCode (Rune)"
+entry = "init.js"
+app = "app.js"
+capabilities = ["process", "network", "shaders"]
+
+[[stores]]
+name = "preferences"
+scope = "global"
+
+[[stores]]
+name = "folder"
+scope = "global"
+
+[[settings_search]]
+id = "wallpaper-enabled"
+page = "wallpaper"
+title = "Show wallpaper"
+keywords = "wallpaper background image backdrop"
+
+[[settings_search]]
+id = "wallpaper-folders"
+page = "wallpaper"
+title = "Wallpaper folder"
+description = "Images and videos from a local folder, including subfolders."
+keywords = "wallpaper folder directory local path"
+
+[[settings_search]]
+id = "wallpaper-preset"
+page = "wallpaper"
+title = "Choose a wallpaper"
+keywords = "wallpaper gallery image upload fit cover contain live static"
+
+[[settings_search]]
+id = "wallpaper-slideshow"
+page = "wallpaper"
+title = "Wallpaper slideshow"
+description = "Cycle through all wallpapers in gallery order."
+keywords = "wallpaper slideshow cycle rotate duration transition fade"
+
+[[settings_search]]
+id = "wallpaper-tint"
+page = "wallpaper"
+title = "Wallpaper tint"
+description = "Theme-colored shade over the image. More tint improves text contrast."
+keywords = "wallpaper tint opacity contrast fade"
+
+[[settings_search]]
+id = "wallpaper-brightness"
+page = "wallpaper"
+title = "Wallpaper brightness"
+description = "Adjust the image brightness without changing text or controls."
+keywords = "wallpaper brightness contrast dark light"

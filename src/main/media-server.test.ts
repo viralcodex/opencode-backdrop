@@ -1,55 +1,41 @@
-import { afterEach, expect, test } from "bun:test"
-import { mkdtemp, open, realpath, rm, truncate } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { expect, test } from "bun:test"
+import { open, realpath, rm, truncate } from "node:fs/promises"
 import path from "node:path"
-import { createCatalog, type OpenedWallpaperMedia, type WallpaperCatalog } from "./catalog"
+import { createCatalog, type OpenedWallpaperMedia } from "./catalog"
 import { fileStamp } from "./catalog-scan"
-import { createWallpaperMediaServer, parseByteRange, type WallpaperMediaServer } from "./media-server"
-import { expectRejection } from "../test-utils"
+import { createWallpaperMediaServer, parseByteRange } from "./media-server"
+import { expectRejection, testResources } from "../test-utils"
 
-const directories: string[] = []
-const catalogs: WallpaperCatalog[] = []
-const servers: WallpaperMediaServer[] = []
-
-afterEach(async () => {
-  for (const server of servers.splice(0)) {
-    server.dispose()
-  }
-  for (const catalog of catalogs.splice(0)) {
-    catalog.dispose()
-  }
-  await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })))
-})
+const resources = testResources()
+const invalidRanges = [
+  "bytes=", "bytes=-", "bytes=-0", "bytes=5-2", "bytes=50-", "bytes=0-2,5-7",
+  "bytes=9007199254740992-", "bytes=0-9007199254740992", "bytes=-9007199254740992",
+]
+const validRanges = [
+  ["bytes=2-5", 2, 5, "2345"], ["bytes=-3", 7, 9, "789"],
+  ["bytes=0-99", 0, 9, "0123456789"], ["bytes=-99", 0, 9, "0123456789"],
+  ["bytes=0-", 0, 9, "0123456789"],
+] as const
 
 test("parses valid and invalid HTTP byte ranges deterministically", () => {
   expect(parseByteRange(undefined, 10)).toEqual({ kind: "none" })
-  expect(parseByteRange("bytes=2-5", 10)).toEqual({ kind: "valid", start: 2, end: 5 })
-  expect(parseByteRange("bytes=-3", 10)).toEqual({ kind: "valid", start: 7, end: 9 })
-  expect(parseByteRange("bytes=0-99", 10)).toEqual({ kind: "valid", start: 0, end: 9 })
-  expect(parseByteRange("bytes=-99", 10)).toEqual({ kind: "valid", start: 0, end: 9 })
-  expect(parseByteRange("bytes=0-", 10)).toEqual({ kind: "valid", start: 0, end: 9 })
-  for (const invalid of [
-    "bytes=",
-    "bytes=-",
-    "bytes=-0",
-    "bytes=5-2",
-    "bytes=50-",
-    "bytes=0-2,5-7",
-    "bytes=9007199254740992-",
-  ]) {
+  for (const [header, start, end] of validRanges) {
+    expect(parseByteRange(header, 10)).toEqual({ kind: "valid", start, end })
+  }
+  for (const invalid of invalidRanges) {
     expect(parseByteRange(invalid, 10)).toEqual({ kind: "invalid" })
+  }
+  for (const size of [0, -1, NaN, Infinity, 1.5]) {
+    expect(parseByteRange("bytes=-1", size)).toEqual({ kind: "invalid" })
   }
 })
 
 test("serves only current catalog media, scopes capability tokens per item, and isolates HTML", async () => {
-  const { directory, catalog, server } = await fixture()
-  await Bun.write(path.join(directory, "pond.html"), "<script>requestAnimationFrame(() => {})</script>")
-  await Bun.write(path.join(directory, "pond.POSTER.PNG"), "poster")
-  await Bun.write(path.join(directory, "pond.poster.webp"), "fallback poster")
-  await Bun.write(path.join(directory, "loop.mp4"), "0123456789")
-  await Bun.write(path.join(directory, "large.webm"), "0")
+  const { directory, catalog, server } = await fixture({
+    "pond.html": "<script>requestAnimationFrame(() => {})</script>", "pond.POSTER.PNG": "poster",
+    "pond.poster.webp": "fallback poster", "loop.mp4": "0123456789", "large.webm": "0", "fish.gif": "GIF89a",
+  })
   await truncate(path.join(directory, "large.webm"), 9 * 1024 * 1024)
-  await Bun.write(path.join(directory, "fish.gif"), "GIF89a")
   await catalog.refresh()
 
   const video = catalog.state().images.find((image) => image.title === "loop")
@@ -122,8 +108,7 @@ test("disposing the media server cancels queued requests cleanly and malformed q
   let calls = 0
   const loggedErrors: unknown[] = []
 
-  const directory = await mkdtemp(path.join(tmpdir(), "opencode-wallpaper-dispose-"))
-  directories.push(directory)
+  const directory = await resources.fixture()
   const filePath = path.join(directory, "clip.mp4")
   await Bun.write(filePath, "0123456789")
   const sampleHandle = await open(filePath, "r")
@@ -153,7 +138,7 @@ test("disposing the media server cancels queued requests cleanly and malformed q
       },
     },
   )
-  servers.push(server)
+  resources.track(server)
 
   try {
     const url = await server.source({ id: "file:clip", version })
@@ -180,8 +165,7 @@ test("disposing the media server cancels queued requests cleanly and malformed q
 })
 
 test.each(["mp4", "webm"])("serves %s ranges and rejects malformed or unauthorized requests", async (extension) => {
-  const { directory, catalog, server } = await fixture()
-  await Bun.write(path.join(directory, `loop.${extension}`), "0123456789")
+  const { catalog, server } = await fixture({ [`loop.${extension}`]: "0123456789" })
   await catalog.refresh()
   const first = catalog.state().images[0]
   if (!first) {
@@ -197,31 +181,17 @@ test.each(["mp4", "webm"])("serves %s ranges and rejects malformed or unauthoriz
   expect(response.headers.get("access-control-allow-origin")).toBe("*")
   expect(await response.text()).toBe("0123456789")
 
-  for (const range of [
-    "bytes=",
-    "bytes=-",
-    "bytes=-0",
-    "bytes=5-2",
-    "bytes=50-",
-    "bytes=0-2,5-7",
-    "bytes=9007199254740992-",
-  ]) {
+  for (const range of invalidRanges) {
     const rangeResponse = await fetch(url, { headers: { Range: range } })
     expect(rangeResponse.status).toBe(416)
     expect(rangeResponse.headers.get("content-range")).toBe("bytes */10")
     await rangeResponse.text()
   }
 
-  for (const [range, contentRange, body] of [
-    ["bytes=2-5", "bytes 2-5/10", "2345"],
-    ["bytes=-3", "bytes 7-9/10", "789"],
-    ["bytes=0-99", "bytes 0-9/10", "0123456789"],
-    ["bytes=-99", "bytes 0-9/10", "0123456789"],
-    ["bytes=0-", "bytes 0-9/10", "0123456789"],
-  ] as const) {
+  for (const [range, start, end, body] of validRanges) {
     const rangeResponse = await fetch(url, { headers: { Range: range } })
     expect(rangeResponse.status).toBe(206)
-    expect(rangeResponse.headers.get("content-range")).toBe(contentRange)
+    expect(rangeResponse.headers.get("content-range")).toBe(`bytes ${start}-${end}/10`)
     expect(await rangeResponse.text()).toBe(body)
   }
 
@@ -267,12 +237,11 @@ test("enforces separate image, HTML, and video limits", async () => {
   expect(disposedError.name).toBe("AbortError")
 })
 
-async function fixture() {
-  const directory = await mkdtemp(path.join(tmpdir(), "opencode-wallpaper-media-"))
-  directories.push(directory)
-  const catalog = createCatalog(directory, () => undefined)
-  catalogs.push(catalog)
-  const server = await createWallpaperMediaServer((request, signal) => catalog.openMedia(request, signal))
-  servers.push(server)
+async function fixture(files: Record<string, string> = {}) {
+  const directory = await resources.fixture(files)
+  const catalog = resources.track(createCatalog(directory, () => undefined))
+  const server = resources.track(await createWallpaperMediaServer(
+    (request, signal) => catalog.openMedia(request, signal),
+  ))
   return { directory, catalog, server }
 }

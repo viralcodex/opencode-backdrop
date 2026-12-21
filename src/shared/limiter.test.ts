@@ -8,18 +8,16 @@ test("limits concurrency and runs queued tasks in FIFO order", async () => {
   const gate2 = Promise.withResolvers<string>()
   const order: string[] = []
 
-  const first = limiter.run(async () => {
-    order.push("start:1")
-    const result = await gate1.promise
-    order.push("end:1")
-    return result
-  })
-  const second = limiter.run(async () => {
-    order.push("start:2")
-    const result = await gate2.promise
-    order.push("end:2")
-    return result
-  })
+  function task(id: number, gate: Promise<string>): Promise<string> {
+    return limiter.run(async () => {
+      order.push(`start:${id}`)
+      const result = await gate
+      order.push(`end:${id}`)
+      return result
+    })
+  }
+  const first = task(1, gate1.promise)
+  const second = task(2, gate2.promise)
 
   await Promise.resolve()
   expect(order).toEqual(["start:1"])

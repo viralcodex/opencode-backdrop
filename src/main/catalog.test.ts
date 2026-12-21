@@ -1,35 +1,35 @@
-import { afterEach, expect, spyOn, test } from "bun:test"
+import { afterEach, expect, mock, spyOn, test } from "bun:test"
 import * as fs from "node:fs"
 import * as promises from "node:fs/promises"
-import { mkdir, mkdtemp, realpath, rm, symlink, truncate } from "node:fs/promises"
+import { mkdir, rename, rm, symlink, truncate } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { createCatalog, wallpaperFolder, wallpaperFolderLabel, type CatalogOptions, type WallpaperCatalog } from "./catalog"
-import { selectedWallpaper, wallpaperCatalog } from "../shared/model"
-import { initial } from "../shared/preferences"
-import { expectRejection } from "../test-utils"
+import { createCatalog, wallpaperFolder, wallpaperFolderLabel, type CatalogOptions } from "./catalog"
+import { expectRejection, testResources } from "../test-utils"
 
-const directories: string[] = []
-const catalogs: WallpaperCatalog[] = []
+const { fixture, track } = testResources()
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1" fill="red"/></svg>'
 const pixel = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aIOsAAAAASUVORK5CYII=",
   "base64",
 )
 
-afterEach(async () => {
-  for (const catalog of catalogs.splice(0)) {
-    catalog.dispose()
-  }
-  await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })))
+afterEach(() => {
+  mock.restore()
 })
 
-function requireFirst<T>(items: readonly T[], label: string): T {
-  const first = items[0]
-  if (first === undefined) {
+function required<T>(value: T | undefined, label: string): T {
+  if (value === undefined) {
     throw new Error(`Expected ${label} to be present`)
   }
-  return first
+  return value
+}
+
+async function setup(files: Record<string, string | Buffer>) {
+  const directory = await fixture(files)
+  const catalog = tracked(directory)
+  await catalog.refresh()
+  return { directory, catalog }
 }
 
 test("discovers nested additions without reading or publishing full image contents", async () => {
@@ -66,17 +66,11 @@ test("discovers nested additions without reading or publishing full image conten
 })
 
 test("loads selected bytes on demand and retains selection through edits, removal and restoration", async () => {
-  const directory = await fixture({ "ocean.svg": svg })
+  const { directory, catalog } = await setup({ "ocean.svg": svg })
   const file = path.join(directory, "ocean.svg")
-  const catalog = tracked(directory)
-  await catalog.refresh()
-  const settings = { ...initial, preset: `file:${encodeURIComponent(file)}` }
-  const selected = () => selectedWallpaper(settings, wallpaperCatalog(catalog.state().images))
-  const original = selected()
-  expect(original).toBeDefined()
-  if (!original) {
-    return
-  }
+  const id = `file:${encodeURIComponent(file)}`
+  const selected = () => catalog.state().images.find((image) => image.id === id)
+  const original = required(selected(), "selected image")
   expect(await catalog.read(original)).toContain(Buffer.from(svg).toString("base64"))
 
   await Bun.write(file, svg.replace("red", "blue"))
@@ -84,11 +78,8 @@ test("loads selected bytes on demand and retains selection through edits, remova
   await catalog.refresh()
   await expectRejection(catalog.read(original), "image.missing")
 
-  const updated = selected()
-  expect(updated).toBeDefined()
-  if (updated) {
-    expect(await catalog.read(updated)).toContain(Buffer.from(svg.replace("red", "blue")).toString("base64"))
-  }
+  const updated = required(selected(), "updated image")
+  expect(await catalog.read(updated)).toContain(Buffer.from(svg.replace("red", "blue")).toString("base64"))
 
   await rm(file)
   await catalog.refresh()
@@ -97,11 +88,8 @@ test("loads selected bytes on demand and retains selection through edits, remova
 
   await Bun.write(file, svg)
   await catalog.refresh()
-  const restored = selected()
-  expect(restored).toBeDefined()
-  if (restored) {
-    expect(await catalog.read(restored)).toContain(Buffer.from(svg).toString("base64"))
-  }
+  const restored = required(selected(), "restored image")
+  expect(await catalog.read(restored)).toContain(Buffer.from(svg).toString("base64"))
 })
 
 test("keeps the catalog small for an 8 MiB image and distinguishes per-file errors from folder errors", async () => {
@@ -115,7 +103,7 @@ test("keeps the catalog small for an 8 MiB image and distinguishes per-file erro
   expect(Buffer.byteLength(JSON.stringify(catalog.state()))).toBeLessThan(4096)
   expect(catalog.state().error).toBe("empty.svg: image.sizeError\nlarge.svg: image.sizeError")
 
-  const image = requireFirst(catalog.state().images, "pixel image")
+  const image = required(catalog.state().images[0], "pixel image")
   const dataUrl = await catalog.read(image)
   const encodedPayload = dataUrl.split(",")[1] ?? ""
   expect(Buffer.from(encodedPayload, "base64").length).toBe(8 * 1024 * 1024)
@@ -173,75 +161,75 @@ test("confines symlinks to the wallpaper root and reports truncation when the fi
 })
 
 test("openMedia closes the file handle and rejects with AbortError if cancelled during stat()", async () => {
-  const directory = await fixture({ "clip.mp4": "0123456789" })
-  const catalog = tracked(directory)
-  await catalog.refresh()
-  const video = requireFirst(catalog.state().images, "video")
-
-  const statEntered = Promise.withResolvers<undefined>()
-  const statGate = Promise.withResolvers<undefined>()
-  const originalOpen = fs.promises.open.bind(fs.promises)
-  let handleClosed = false
-  const openSpy = spyOn(promises, "open").mockImplementation(async (target, flags) => {
-    const handle = await originalOpen(target, flags)
-    const originalStat = handle.stat.bind(handle)
-    const originalClose = handle.close.bind(handle)
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- Intercepts default stat() calls only.
-    handle.stat = (async () => {
-      statEntered.resolve(undefined)
-      await statGate.promise
+  const { directory, catalog } = await setup({ "clip.mp4": "0123456789" })
+  const video = required(catalog.state().images[0], "video")
+  const handle = await promises.open(path.join(directory, "clip.mp4"), "r")
+  const originalStat = handle.stat.bind(handle)
+  const close = spyOn(handle, "close")
+  const controller = new AbortController()
+  spyOn(promises, "open").mockResolvedValue(handle)
+  spyOn(handle, "stat").mockImplementation(
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- Only default stat calls are intercepted.
+    (async () => {
+      controller.abort()
       return originalStat()
-    }) as typeof handle.stat
-    handle.close = async () => {
-      handleClosed = true
-      await originalClose()
-    }
-    return handle
-  })
-
+    }) as typeof handle.stat,
+  )
   try {
-    const controller = new AbortController()
-    const opening = catalog.openMedia(video, controller.signal)
-    await statEntered.promise
-    controller.abort()
-    statGate.resolve(undefined)
-    const error = await expectRejection(opening)
+    const error = await expectRejection(catalog.openMedia(video, controller.signal))
     expect(error.name).toBe("AbortError")
-    expect(handleClosed).toBe(true)
+    expect(close).toHaveBeenCalled()
   } finally {
-    statEntered.resolve(undefined)
-    statGate.resolve(undefined)
-    openSpy.mockRestore()
+    await handle.close()
   }
 })
 
+test("does not scan files or directories replaced with escaping symlinks after readdir", async () => {
+  const outside = await fixture({ "secret.svg": svg })
+  const directory = await fixture({ "replace.svg": svg })
+  const nested = path.join(directory, "nested")
+  await mkdir(nested)
+  await Bun.write(path.join(nested, "inside.svg"), svg)
+  const originalReaddir = fs.promises.readdir.bind(fs.promises)
+  let replaced = false
+  spyOn(promises, "readdir").mockImplementation(
+    (async (target: fs.PathLike, options?: unknown) => {
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- Preserves the overloaded readdir result.
+      const entries = await Reflect.apply(originalReaddir, fs.promises, [target, options])
+      if (String(target) === directory && !replaced) {
+        replaced = true
+        await rename(nested, path.join(outside, "original"))
+        await symlink(outside, nested)
+        await rm(path.join(directory, "replace.svg"))
+        await symlink(path.join(outside, "secret.svg"), path.join(directory, "replace.svg"))
+      }
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-return -- Delegates to Node readdir.
+      return entries
+    }) as typeof promises.readdir,
+  )
+  const catalog = tracked(directory)
+  expect(await catalog.refresh()).toBe(true)
+  expect(replaced).toBe(true)
+  expect(catalog.state().images).toEqual([])
+})
+
 test("retargets the root watcher when an alias symlink switches to a new target directory", async () => {
-  const directory = await fixture()
+  const directory = await fixture({ "first/one.svg": svg, "second/two.svg": svg })
   const firstTarget = path.join(directory, "first")
   const secondTarget = path.join(directory, "second")
   const alias = path.join(directory, "alias")
-  await mkdir(firstTarget)
-  await mkdir(secondTarget)
-  await Bun.write(path.join(firstTarget, "one.svg"), svg)
-  await Bun.write(path.join(secondTarget, "two.svg"), svg)
   await symlink(firstTarget, alias)
 
   const watchSpy = spyOn(fs, "watch")
-  try {
-    const catalog = tracked(alias)
-    await catalog.refresh()
-    expect(catalog.state().images.map((image) => image.title)).toEqual(["one"])
-    const firstRootWatcher = watchSpy.mock.results.at(-1)
-
-    await rm(alias)
-    await symlink(secondTarget, alias)
-    await catalog.refresh()
-    expect(catalog.state().images.map((image) => image.title)).toEqual(["two"])
-    const secondRootWatcher = watchSpy.mock.results.at(-1)
-    expect(secondRootWatcher?.value).not.toBe(firstRootWatcher?.value)
-  } finally {
-    watchSpy.mockRestore()
-  }
+  const catalog = tracked(alias)
+  await catalog.refresh()
+  expect(catalog.state().images.map((image) => image.title)).toEqual(["one"])
+  const firstRootWatcher = watchSpy.mock.results.at(-1)
+  await rm(alias)
+  await symlink(secondTarget, alias)
+  await catalog.refresh()
+  expect(catalog.state().images.map((image) => image.title)).toEqual(["two"])
+  expect(watchSpy.mock.results.at(-1)?.value).not.toBe(firstRootWatcher?.value)
 })
 
 test("retains watcher error emitted during an in-flight scan instead of overwriting it with success", async () => {
@@ -286,16 +274,14 @@ test("retains watcher error emitted during an in-flight scan instead of overwrit
 })
 
 test("keeps canonical identities and same-stem files distinct while watching nested files through an alias", async () => {
-  const directory = await fixture()
+  const directory = await fixture({ "images/example.svg": svg, "images/example.png": pixel })
   const folder = path.join(directory, "images")
   const alias = path.join(directory, "alias")
   await mkdir(path.join(folder, "nested"), { recursive: true })
   await symlink(folder, alias)
-  await Bun.write(path.join(folder, "example.svg"), svg)
-  await Bun.write(path.join(folder, "example.png"), pixel)
   const catalog = tracked(alias)
   await catalog.refresh()
-  const images = wallpaperCatalog(catalog.state().images)
+  const images = catalog.state().images
   expect(images.map((image) => image.id).sort()).toEqual(
     ["png", "svg"].map((extension) => `file:${encodeURIComponent(path.join(folder, `example.${extension}`))}`),
   )
@@ -316,6 +302,28 @@ test("a refresh requested during an active scan includes subsequent filesystem c
   expect(catalog.state().images.map((image) => image.title)).toEqual(["new"])
 })
 
+test.each(["root", "ancestor"])("recovers native watching after %s replacement", async (target) => {
+  const directory = await fixture({ "parent/images/old.svg": svg })
+  const parent = path.join(directory, "parent")
+  const folder = path.join(parent, "images")
+  const catalog = tracked(folder)
+  await catalog.refresh()
+  expect(catalog.state().images[0]?.title).toBe("old")
+  if (target === "root") {
+    await rename(folder, path.join(directory, "retired"))
+  } else {
+    await rm(parent, { recursive: true })
+    await catalog.until(() => Boolean(catalog.state().folderError))
+  }
+  await mkdir(folder, { recursive: true })
+  await Bun.write(path.join(folder, "restored.svg"), svg)
+  await catalog.until(() => catalog.state().images[0]?.title === "restored" && catalog.state().error === "")
+  expect(catalog.state().error).toBe("")
+  await Bun.write(path.join(folder, "new.svg"), svg)
+  await catalog.until(() => catalog.state().images.length === 2)
+  expect(catalog.state().images.map((image) => image.title).sort()).toEqual(["new", "restored"])
+})
+
 test("a refresh requested as a scan finishes includes subsequent filesystem changes", async () => {
   const directory = await fixture({ "first.svg": svg })
   const updated = Promise.withResolvers<boolean>()
@@ -334,51 +342,42 @@ test("a refresh requested as a scan finishes includes subsequent filesystem chan
 
 test("reattaches watching when a missing folder reappears between observation and scanning", async () => {
   const directory = await fixture({ "restored.svg": svg })
-  const realpathSpy = spyOn(promises, "realpath").mockRejectedValueOnce(
+  spyOn(promises, "realpath").mockRejectedValueOnce(
     Object.assign(new Error("Folder was missing during observation"), { code: "ENOENT" }),
   )
-  try {
-    const catalog = tracked(directory)
-    expect(await catalog.refresh()).toBe(true)
-    expect(catalog.state().error).toBe("")
-    expect(catalog.state().images.map((image) => image.title)).toEqual(["restored"])
-  } finally {
-    realpathSpy.mockRestore()
-  }
+  const catalog = tracked(directory)
+  expect(await catalog.refresh()).toBe(true)
+  expect(catalog.state().error).toBe("")
+  expect(catalog.state().images.map((image) => image.title)).toEqual(["restored"])
 })
 
 test("reports watcher errors without an automatic retry and recovers on explicit refresh", async () => {
   const directory = await fixture()
   const watchSpy = spyOn(fs, "watch")
-  try {
-    const catalog = tracked(directory)
-    await catalog.refresh()
-    const calls = watchSpy.mock.calls.length
-    const result = watchSpy.mock.results.at(-1)
-    if (!result || result.type !== "return") {
-      throw new Error("No filesystem watcher was created")
-    }
-    const closeSpy = spyOn(result.value, "close")
-    result.value.emit("error", new Error("Watcher unavailable"))
-    expect(closeSpy).toHaveBeenCalled()
-    expect(catalog.state().error).toContain("Watcher unavailable")
-    expect(watchSpy.mock.calls).toHaveLength(calls)
-
-    expect(await catalog.refresh()).toBe(true)
-    expect(catalog.state().error).toBe("")
-    const replacement = watchSpy.mock.results.at(-1)
-    if (!replacement || replacement.type !== "return") {
-      throw new Error("No replacement watcher was created")
-    }
-    expect(replacement.value).not.toBe(result.value)
-    await Bun.write(path.join(directory, "new.svg"), svg)
-    // Native events are checked elsewhere; isolate error recovery from OS event timing.
-    replacement.value.emit("change", "rename", "new.svg")
-    await catalog.until(() => catalog.state().images.length > 0)
-    expect(catalog.state().images[0]?.title).toBe("new")
-  } finally {
-    watchSpy.mockRestore()
+  const catalog = tracked(directory)
+  await catalog.refresh()
+  const calls = watchSpy.mock.calls.length
+  const result = watchSpy.mock.results.at(-1)
+  if (!result || result.type !== "return") {
+    throw new Error("No filesystem watcher was created")
   }
+  const closeSpy = spyOn(result.value, "close")
+  result.value.emit("error", new Error("Watcher unavailable"))
+  expect(closeSpy).toHaveBeenCalled()
+  expect(catalog.state().error).toContain("Watcher unavailable")
+  expect(watchSpy.mock.calls).toHaveLength(calls)
+  expect(await catalog.refresh()).toBe(true)
+  expect(catalog.state().error).toBe("")
+  const replacement = watchSpy.mock.results.at(-1)
+  if (!replacement || replacement.type !== "return") {
+    throw new Error("No replacement watcher was created")
+  }
+  expect(replacement.value).not.toBe(result.value)
+  await Bun.write(path.join(directory, "new.svg"), svg)
+  // Native events are checked elsewhere; isolate error recovery from OS event timing.
+  replacement.value.emit("change", "rename", "new.svg")
+  await catalog.until(() => catalog.state().images.length > 0)
+  expect(catalog.state().images[0]?.title).toBe("new")
 })
 
 test("reports folder failures without repeatedly publishing an unchanged error", async () => {
@@ -396,26 +395,24 @@ test("reports folder failures without repeatedly publishing an unchanged error",
 
 test("uses one absolute folder, including the first legacy configured path", async () => {
   const directory = await fixture()
-  expect(() => wallpaperFolder("relative")).toThrow("folders.invalidPath")
-  expect(() => wallpaperFolder([false])).toThrow()
-  expect(() => wallpaperFolder([])).toThrow()
+  for (const invalid of ["relative", [false], []]) {
+    expect(() => wallpaperFolder(invalid)).toThrow("folders.invalidPath")
+  }
   expect(wallpaperFolder(undefined)).toBe("")
   expect(wallpaperFolder(`${directory}/`)).toBe(directory)
   expect(wallpaperFolder([directory, path.join(directory, "other")])).toBe(directory)
   const home = os.homedir()
-  expect(wallpaperFolderLabel(path.join(home, "Desktop", "wallpapers"))).toBe(
-    `~${path.sep}Desktop${path.sep}wallpapers`,
-  )
-  expect(wallpaperFolderLabel(home)).toBe("~")
-  expect(wallpaperFolderLabel(path.join(home, "..", "other-user"))).toBe(path.join(home, "..", "other-user"))
-  expect(wallpaperFolderLabel("")).toBe("")
+  for (const [folder, label] of [
+    [path.join(home, "Desktop", "wallpapers"), `~${path.sep}Desktop${path.sep}wallpapers`],
+    [home, "~"], [path.join(home, "..", "other-user"), path.join(home, "..", "other-user")], ["", ""],
+  ] as const) {
+    expect(wallpaperFolderLabel(folder)).toBe(label)
+  }
 })
 
 test("rejects reads after cancellation and refuses reads or scans after disposal", async () => {
-  const directory = await fixture({ "image.svg": svg })
-  const catalog = tracked(directory)
-  await catalog.refresh()
-  const image = requireFirst(catalog.state().images, "image")
+  const { catalog } = await setup({ "image.svg": svg })
+  const image = required(catalog.state().images[0], "image")
   await expectRejection(catalog.read(image, AbortSignal.abort()))
   catalog.dispose()
   await expectRejection(catalog.read(image))
@@ -424,62 +421,34 @@ test("rejects reads after cancellation and refuses reads or scans after disposal
 
 test("no folder means an empty catalog without watchers or errors", async () => {
   const watchSpy = spyOn(fs, "watch")
-  try {
-    const catalog = tracked(wallpaperFolder(undefined))
-    expect(await catalog.refresh()).toBe(true)
-    expect(catalog.state()).toEqual({ folder: "", ready: true, images: [], error: "" })
-    expect(watchSpy).not.toHaveBeenCalled()
-  } finally {
-    watchSpy.mockRestore()
-  }
+  const catalog = tracked(wallpaperFolder(undefined))
+  expect(await catalog.refresh()).toBe(true)
+  expect(catalog.state()).toEqual({ folder: "", ready: true, images: [], error: "" })
+  expect(watchSpy).not.toHaveBeenCalled()
 })
 
 function tracked(folder: string, changed: () => void = () => undefined, options?: CatalogOptions) {
   let updated = Promise.withResolvers<undefined>()
-  const catalog = createCatalog(
-    folder,
-    () => {
-      changed()
-      updated.resolve(undefined)
-      updated = Promise.withResolvers<undefined>()
-    },
-    options,
-  )
-  catalogs.push(catalog)
+  const catalog = track(createCatalog(folder, () => {
+    changed()
+    updated.resolve(undefined)
+    updated = Promise.withResolvers<undefined>()
+  }, options))
   return {
     ...catalog,
-    async until(predicate: () => boolean, timeoutMs = 5000): Promise<void> {
-      const deadline = Date.now() + timeoutMs
-      while (!predicate()) {
-        const remaining = deadline - Date.now()
-        if (remaining <= 0) {
-          throw new Error(`Timed out waiting for catalog state: ${JSON.stringify(catalog.state())}`)
+    async until(predicate: () => boolean, timeoutMs = 4000): Promise<void> {
+      const timeout = Promise.withResolvers<never>()
+      const timer = setTimeout(() => {
+        timeout.reject(new Error(`Timed out waiting for catalog state: ${JSON.stringify(catalog.state())}`))
+      }, timeoutMs)
+      try {
+        while (!predicate()) {
+          await Promise.race([updated.promise, timeout.promise])
         }
-        let timer: ReturnType<typeof setTimeout> | undefined
-        try {
-          await Promise.race([
-            updated.promise,
-            new Promise<undefined>((_, reject) => {
-              timer = setTimeout(() => {
-                reject(new Error(`Timed out waiting for catalog state: ${JSON.stringify(catalog.state())}`))
-              }, remaining)
-            }),
-          ])
-        } finally {
-          if (timer !== undefined) {
-            clearTimeout(timer)
-          }
-        }
+      } finally {
+        clearTimeout(timer)
       }
     },
   }
 }
 
-async function fixture(files: Record<string, string | Buffer> = {}) {
-  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "opencode-wallpaper-test-")))
-  directories.push(directory)
-  await Promise.all(
-    Object.entries(files).map(([name, contents]) => Bun.write(path.join(directory, name), contents)),
-  )
-  return directory
-}
