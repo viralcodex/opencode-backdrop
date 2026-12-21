@@ -51,47 +51,42 @@ fn sample_wall_blurred(uv: vec2<f32>) -> vec4<f32> {
   return sum / total;
 }
 
+fn luma_step(src: vec3<f32>, bg: vec3<f32>) -> f32 {
+  let dark = (bg.r + bg.g + bg.b) < 1.5;
+  let luma = (src.r + src.g + src.b) / 3.0;
+  let bg_luma = (bg.r + bg.g + bg.b) / 3.0;
+  return select(bg_luma - luma, luma - bg_luma, dark);
+}
+
 fn is_wordmark_shade(uv: vec2<f32>, bg: vec3<f32>, surface1: vec3<f32>) -> bool {
   let raw = rune_sample(uv);
   if (raw.a < 0.999) { return false; }
   let src = rune_to_srgb(raw).rgb;
   let chroma = max(src.r, max(src.g, src.b)) - min(src.r, min(src.g, src.b));
   if (chroma >= 0.005 || distance(src, surface1) <= 0.005) { return false; }
-  let dark = (bg.r + bg.g + bg.b) < 1.5;
-  let luma = (src.r + src.g + src.b) / 3.0;
-  let bg_luma = (bg.r + bg.g + bg.b) / 3.0;
-  let step = select(bg_luma - luma, luma - bg_luma, dark);
+  let step = luma_step(src, bg);
   return step > 0.010 && step < 0.088;
 }
 
-fn span_x(uv: vec2<f32>, dx: f32, bg: vec3<f32>, surface1: vec3<f32>) -> bool {
-  return is_wordmark_shade(uv + vec2<f32>(dx * 0.5, 0.0), bg, surface1)
-    && is_wordmark_shade(uv + vec2<f32>(dx, 0.0), bg, surface1);
+fn span(uv: vec2<f32>, delta: vec2<f32>, bg: vec3<f32>, s1: vec3<f32>) -> bool {
+  return is_wordmark_shade(uv + delta * 0.5, bg, s1) && is_wordmark_shade(uv + delta, bg, s1);
 }
 
-fn span_y(uv: vec2<f32>, dy: f32, bg: vec3<f32>, surface1: vec3<f32>) -> bool {
-  return is_wordmark_shade(uv + vec2<f32>(0.0, dy * 0.5), bg, surface1)
-    && is_wordmark_shade(uv + vec2<f32>(0.0, dy), bg, surface1);
-}
-
-fn has_span_x(uv: vec2<f32>, w: f32, bg: vec3<f32>, surface1: vec3<f32>) -> bool {
-  return span_x(uv, w, bg, surface1) || span_x(uv, -w, bg, surface1)
-    || (span_x(uv, w * 0.5, bg, surface1) && span_x(uv, -w * 0.5, bg, surface1));
-}
-
-fn has_span_y(uv: vec2<f32>, h: f32, bg: vec3<f32>, surface1: vec3<f32>) -> bool {
-  return span_y(uv, h, bg, surface1) || span_y(uv, -h, bg, surface1)
-    || (span_y(uv, h * 0.5, bg, surface1) && span_y(uv, -h * 0.5, bg, surface1));
+fn has_span(uv: vec2<f32>, delta: vec2<f32>, bg: vec3<f32>, s1: vec3<f32>) -> bool {
+  return span(uv, delta, bg, s1) || span(uv, -delta, bg, s1)
+    || (span(uv, delta * 0.5, bg, s1) && span(uv, -delta * 0.5, bg, s1));
 }
 
 // Wordmark bars are >=11pt thick and >=33pt long; requiring >=7pt thickness in both axes and >=20pt
 // continuous length in at least one axis covers every wordmark pixel while excluding 1px borders and 18x18pt icons.
 fn in_wordmark_block(uv: vec2<f32>, bg: vec3<f32>, surface1: vec3<f32>) -> bool {
   let px = vec2<f32>(u_rune.scale) / max(u_rune.pixel_size, vec2<f32>(1.0));
-  if (!has_span_x(uv, 7.0 * px.x, bg, surface1) || !has_span_y(uv, 7.0 * px.y, bg, surface1)) {
+  if (!has_span(uv, vec2<f32>(7.0 * px.x, 0.0), bg, surface1)
+    || !has_span(uv, vec2<f32>(0.0, 7.0 * px.y), bg, surface1)) {
     return false;
   }
-  return has_span_x(uv, 20.0 * px.x, bg, surface1) || has_span_y(uv, 20.0 * px.y, bg, surface1);
+  return has_span(uv, vec2<f32>(20.0 * px.x, 0.0), bg, surface1)
+    || has_span(uv, vec2<f32>(0.0, 20.0 * px.y), bg, surface1);
 }
 
 @fragment
@@ -115,10 +110,7 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
   let base = mix(bg, lit, wall.a * (1.0 - rune_param(0u)));
   var fg = src;
   if (is_wordmark) {
-    let dark = (bg.r + bg.g + bg.b) < 1.5;
-    let luma = (src.r + src.g + src.b) / 3.0;
-    let bg_luma = (bg.r + bg.g + bg.b) / 3.0;
-    let step = select(bg_luma - luma, luma - bg_luma, dark);
+    let step = luma_step(src, bg);
     let text_strong = vec3<f32>(rune_param(11u), rune_param(12u), rune_param(13u));
     let strength = clamp((step - 0.010) / 0.055, 0.0, 1.0);
     fg = mix(base, text_strong, mix(0.28, 0.85, strength));
@@ -178,11 +170,8 @@ const isUploadId = (id) => id === "custom" || (typeof id === "string" && id.star
 
 function fileNameFromId(id) {
   if (typeof id !== "string" || !id.startsWith("file:")) { return ""; }
-  try {
-    return decodeURIComponent(id.slice(5));
-  } catch {
-    return id.slice(5);
-  }
+    try { return decodeURIComponent(id.slice(5)); }
+    catch { return id.slice(5); }
 }
 
 const isLiveChoice = (choice) => Boolean(choice && (choice.kind !== undefined || choice.animated === true));
@@ -259,17 +248,13 @@ module.exports = plugin.defineWindow(function (ctx) {
   }
 
   function formatCatalogError(raw) {
-    return String(raw || "")
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => {
-        const trimmed = line.trim();
-        if (I18n.Has(trimmed)) { return t(trimmed); }
-        const sep = trimmed.lastIndexOf(": ");
-        const code = sep === -1 ? "" : trimmed.slice(sep + 2).replace(/^(?:WallpaperError|Error):\s*/, "");
-        return sep !== -1 && I18n.Has(code) ? trimmed.slice(0, sep) + ": " + t(code) : trimmed;
-      })
-      .join("\n");
+    return String(raw || "").split("\n").filter(Boolean).map((line) => {
+      const trimmed = line.trim();
+      if (I18n.Has(trimmed)) { return t(trimmed); }
+      const sep = trimmed.lastIndexOf(": ");
+      const code = sep === -1 ? "" : trimmed.slice(sep + 2).replace(/^(?:WallpaperError|Error):\s*/, "");
+      return sep !== -1 && I18n.Has(code) ? trimmed.slice(0, sep) + ": " + t(code) : trimmed;
+    }).join("\n");
   }
 
   const prefsStore = Store.Value("preferences", DEFAULT_PREFS);
@@ -309,11 +294,8 @@ module.exports = plugin.defineWindow(function (ctx) {
     });
     if (!res.ok) { throw new Error(res.error || "image.readError"); }
     let parsed;
-    try {
-      parsed = JSON.parse(res.text || "{}");
-    } catch {
-      throw new Error("image.readError");
-    }
+    try { parsed = JSON.parse(res.text || "{}"); }
+    catch { throw new Error("image.readError"); }
     if (!parsed.ok) { throw new Error(parsed.error || "image.readError"); }
     return parsed.result;
   }
@@ -361,9 +343,7 @@ module.exports = plugin.defineWindow(function (ctx) {
     clearSlideTimer();
     const prefs = getPrefs();
     const current = getSelectedChoice();
-    if (disposed || !windowVisible || !prefs.enabled || !prefs.slideshow || !current || getAllWallpapers().length < 2) {
-      return;
-    }
+    if (disposed || !windowVisible || !prefs.enabled || !prefs.slideshow || !current || getAllWallpapers().length < 2) { return; }
     slideTimer = setTimeout(() => {
       slideTimer = null;
       if (disposed || !windowVisible) { return; }
@@ -413,20 +393,21 @@ module.exports = plugin.defineWindow(function (ctx) {
   const imageRefs = new Map();
   const imageSources = new Map();
 
-  function loadImage(source, maxSize) {
+  function loadImage(source, maxSize, cacheKey) {
     const size = maxSize || MAX_TEXTURE_SIZE;
-    const key = size + ":" + source;
+    const key = size + ":" + cacheKey;
     let entry = imageSources.get(key);
     if (!entry) {
-      const image = Images.Load(source, { maxSize: size });
-      const existing = imageRefs.get(image);
-      if (existing) {
-        existing.refs++;
-        return image;
-      }
-      entry = { image, key, refs: 0 };
-      imageSources.set(key, entry);
-      imageRefs.set(image, entry);
+      try {
+        const image = Images.Load(source, { maxSize: size });
+        if (!image) { return null; }
+        entry = imageRefs.get(image);
+        if (!entry) {
+          entry = { image, key, refs: 0 };
+          imageSources.set(key, entry);
+          imageRefs.set(image, entry);
+        }
+      } catch { return null; }
     }
     entry.refs++;
     return entry.image;
@@ -446,18 +427,19 @@ module.exports = plugin.defineWindow(function (ctx) {
 
   const routeKind = () => (App.Route() || {}).kind;
   const routeShowsWallpaper = () => ["home", "draft", "session"].includes(routeKind());
+  const cancelTask = (timer) => { if (timer !== null) { task.cancel(timer); } };
+  const withdraw = (contribution) => { if (contribution) { contribution.Withdraw(); } };
 
   function shaderUniforms() {
     const prefs = getPrefs();
-    const kind = routeKind();
-    const isHome = kind === "home" || kind === "draft" ? 1 : 0;
+    const isHome = ["home", "draft"].includes(routeKind()) ? 1 : 0;
     return [clamp(prefs.tint / 100, 0, 1), clamp(prefs.brightness / 100, 0.25, 1.5), clamp(fadeMix, 0, 1)]
       .concat(themeBackground, [isHome, clamp(prefs.blur, 0, 20)]);
   }
 
   function withdrawShader() {
-    if (shaderContribution) { shaderContribution.Withdraw(); }
-    if (sidebarContribution) { sidebarContribution.Withdraw(); }
+    withdraw(shaderContribution);
+    withdraw(sidebarContribution);
     shaderContribution = null;
     sidebarContribution = null;
     shaderBinding = null;
@@ -466,9 +448,7 @@ module.exports = plugin.defineWindow(function (ctx) {
   function applyShader() {
     if (disposed) { return; }
     const prefs = getPrefs();
-    if (!prefs.enabled || activeTexture === null || themeBackground === null || !routeShowsWallpaper()) {
-      return withdrawShader();
-    }
+    if (!prefs.enabled || activeTexture === null || themeBackground === null || !routeShowsWallpaper()) { return withdrawShader(); }
     if (!shaderId && !shaderFailed) {
       shaderId = Shaders.Create(WALLPAPER_SHADER);
       sidebarShaderId = shaderId ? Shaders.Create(SIDEBAR_GUARD_SHADER) : null;
@@ -486,26 +466,25 @@ module.exports = plugin.defineWindow(function (ctx) {
     const from = fadeFromTexture !== null && fadeMix < 1 ? fadeFromTexture : activeTexture;
     const fit = prefs.fit === "contain" ? "fit" : "fill";
     if (uniformsId) { Shaders.SetUniforms(uniformsId, shaderUniforms()); }
-    if (uniformsId && shaderBinding && shaderBinding[0] === from && shaderBinding[1] === activeTexture && shaderBinding[2] === fit) {
+    if (uniformsId && shaderBinding && [from, activeTexture, fit].every((value, index) => shaderBinding[index] === value)) {
       return;
     }
     const previous = shaderContribution;
     const previousSidebar = sidebarContribution;
     const uniformProps = uniformsId ? { uniformId: uniformsId } : { uniforms: shaderUniforms() };
-    shaderContribution = Shaders.SetWindowShader(
-      "content",
-      Object.assign({ shader: shaderId, textures: [{ image: from, fit }, { image: activeTexture, fit }], order: 0 }, uniformProps),
-    );
+    shaderContribution = Shaders.SetWindowShader("content", Object.assign({
+      shader: shaderId, textures: [{ image: from, fit }, { image: activeTexture, fit }], order: 0,
+    }, uniformProps));
     sidebarContribution = sidebarShaderId
       ? Shaders.SetWindowShader("sidebar", Object.assign({ shader: sidebarShaderId, textures: [], order: 0 }, uniformProps))
       : null;
-    if (previous) { previous.Withdraw(); }
-    if (previousSidebar) { previousSidebar.Withdraw(); }
+    withdraw(previous);
+    withdraw(previousSidebar);
     shaderBinding = [from, activeTexture, fit];
   }
 
   function stopFade() {
-    if (fadeTimer !== null) { task.cancel(fadeTimer); }
+    cancelTask(fadeTimer);
     fadeTimer = null;
     if (fadeFromTexture !== null && fadeFromTexture !== activeTexture) { releaseTexture(fadeFromTexture); }
     fadeFromTexture = null;
@@ -517,8 +496,7 @@ module.exports = plugin.defineWindow(function (ctx) {
     const reduced = App.ReducedMotion && App.ReducedMotion();
     if (previous === null || !routeShowsWallpaper() || !prefs.slideshow || prefs.transition !== "fade" || reduced) {
       if (previous !== null) { releaseTexture(previous); }
-      applyShader();
-      return;
+      return applyShader();
     }
     fadeFromTexture = previous;
     fadeMix = 0;
@@ -546,8 +524,7 @@ module.exports = plugin.defineWindow(function (ctx) {
   function setActiveTexture(texture) {
     if (texture === activeTexture) {
       releaseTexture(texture);
-      applyShader();
-      return;
+      return applyShader();
     }
     stopFade();
     const previous = activeTexture;
@@ -556,19 +533,21 @@ module.exports = plugin.defineWindow(function (ctx) {
     redraw.Fire();
   }
 
+  function closeLive(handle) {
+    handle.closed = true;
+    try { handle.ws.Close(); }
+    catch {
+      // A close or error event may already have closed the socket.
+    }
+    if (handle.surface !== activeTexture && handle.surface !== fadeFromTexture) { Images.Release(handle.surface); }
+  }
+
   function stopLive() {
-    if (liveRetryTimer !== null) { task.cancel(liveRetryTimer); }
+    cancelTask(liveRetryTimer);
     liveRetryTimer = null;
     const handle = liveHandle;
     liveHandle = null;
-    if (!handle) { return; }
-    handle.closed = true;
-    try {
-      handle.ws.Close();
-    } catch {
-      // Already closed.
-    }
-    if (handle.surface !== activeTexture && handle.surface !== fadeFromTexture) { Images.Release(handle.surface); }
+    if (handle) { closeLive(handle); }
   }
 
   function clearActiveMedia() {
@@ -595,7 +574,9 @@ module.exports = plugin.defineWindow(function (ctx) {
       dataUrl = (res && res.dataUrl) || "";
     }
     if (!dataUrl || disposed || seq !== activeLoadSeq) { return false; }
-    setActiveTexture(loadImage(dataUrl));
+    const texture = loadImage(dataUrl, MAX_TEXTURE_SIZE, thumbKey(choice));
+    if (!texture) { return false; }
+    setActiveTexture(texture);
     return true;
   }
 
@@ -615,9 +596,8 @@ module.exports = plugin.defineWindow(function (ctx) {
     const surface = Images.CreateSurface(res.width, res.height);
     if (!surface) { throw new Error("live.unavailable"); }
     let ws;
-    try {
-      ws = Ws.Connect(res.url, { headers: { Authorization: "Bearer " + endpoint.token } });
-    } catch (err) {
+    try { ws = Ws.Connect(res.url, { headers: { Authorization: "Bearer " + endpoint.token } }); }
+    catch (err) {
       Images.Release(surface);
       throw err;
     }
@@ -641,14 +621,8 @@ module.exports = plugin.defineWindow(function (ctx) {
     });
     function lost() {
       if (handle.closed || liveHandle !== handle || disposed) { return; }
-      handle.closed = true;
       liveHandle = null;
-      try {
-        ws.Close();
-      } catch {
-        // Error events do not necessarily close the socket.
-      }
-      if (surface !== activeTexture && surface !== fadeFromTexture) { Images.Release(surface); }
+      closeLive(handle);
       liveRetryTimer = task.delay(2, () => {
         liveRetryTimer = null;
         if (!disposed && activeKey === handle.choiceKey && windowVisible) {
@@ -693,9 +667,7 @@ module.exports = plugin.defineWindow(function (ctx) {
           throw new Error("image.readError");
         }
       } catch (err) {
-        if (!disposed && seq === activeLoadSeq) {
-          Toast.Error(t("title"), choiceTitle(choice) + ": " + formatError(err));
-        }
+        if (!disposed && seq === activeLoadSeq) { Toast.Error(t("title"), choiceTitle(choice) + ": " + formatError(err)); }
       }
     });
   }
@@ -717,12 +689,12 @@ module.exports = plugin.defineWindow(function (ctx) {
       task.spawn(async () => {
         try {
           const media = job.choice.poster || job.choice;
-          const res = await callHelper("readImage", { id: media.id, version: media.version });
+          const res = await callHelper("readImage", { id: media.id, version: media.version, maxSize: THUMB_TEXTURE_SIZE });
           if (disposed || thumbMap.get(job.key) !== job.entry) { return; }
-          thumbMap.set(
-            job.key,
-            res && res.dataUrl ? { status: "ready", imageId: loadImage(res.dataUrl, THUMB_TEXTURE_SIZE) } : { status: "error" },
-          );
+          const imageId = res && res.dataUrl ? loadImage(res.dataUrl, THUMB_TEXTURE_SIZE, job.key) : null;
+          thumbMap.set(job.key, imageId
+            ? { status: "ready", imageId, retried: Boolean(job.entry.retried) }
+            : { status: "error" });
         } catch {
           if (!disposed && thumbMap.get(job.key) === job.entry) { thumbMap.set(job.key, { status: "error" }); }
         } finally {
@@ -737,17 +709,34 @@ module.exports = plugin.defineWindow(function (ctx) {
   function ensureThumbnail(choice) {
     const key = thumbKey(choice);
     const existing = thumbMap.get(key);
-    if (existing) { return existing; }
+    if (existing) {
+      if (existing.imageId && !existing.retried && Images.State(existing.imageId).status === "failed") {
+        releaseTexture(existing.imageId);
+        thumbMap.delete(key);
+      } else {
+        return existing;
+      }
+    }
     if (choice.kind && !choice.poster && !choice.image) { return { status: "placeholder" }; }
+    const retried = Boolean(existing);
+    const imageId = choice.image ? loadImage(choice.image, THUMB_TEXTURE_SIZE, key) : null;
     const entry = choice.image
-      ? { status: "ready", imageId: loadImage(choice.image, THUMB_TEXTURE_SIZE) }
-      : { status: "loading" };
+      ? (imageId ? { status: "ready", imageId, retried } : { status: "error" })
+      : { status: "loading", retried };
     thumbMap.set(key, entry);
     if (!choice.image) {
       thumbQueue.push({ key, choice, entry });
       task.defer(pumpThumbQueue);
     }
     return entry;
+  }
+
+  function clearThumbnails() {
+    thumbQueue.length = 0;
+    for (const entry of thumbMap.values()) {
+      if (entry.imageId) { releaseTexture(entry.imageId); }
+    }
+    thumbMap.clear();
   }
 
   function pruneThumbnails() {
@@ -762,8 +751,9 @@ module.exports = plugin.defineWindow(function (ctx) {
 
   // --- Settings actions & reactive wiring ---
   let galleryFilter = "all", galleryExpanded = false;
-  let folderBusy = false, uploadBusy = false;
+  const busyActions = new Set();
   let durationInvalid = false;
+  let dismissedCatalogError = "";
 
   const durationEditor = ctx.CreateEditor(String(getPrefs().duration));
 
@@ -795,73 +785,59 @@ module.exports = plugin.defineWindow(function (ctx) {
     }
   });
 
-  async function chooseFolder() {
-    if (folderBusy) { return; }
-    folderBusy = true;
-    redraw.Fire();
+  async function runAction(key, action, titleKey, fallbackKey) {
+    if (key && busyActions.has(key)) { return; }
+    if (key) { busyActions.add(key); }
+    if (key) { redraw.Fire(); }
     try {
-      const picked = await Workspace.PickDirectoryAsync({ title: t("folders.choose") });
-      if (!picked || disposed) { return; }
-      const res = await callHelper("setFolder", { folder: picked });
-      if (res && typeof res.folder === "string") { folderStore.Set(res.folder); }
+      await action();
     } catch (err) {
-      if (!disposed) { Toast.Error(t("folders.changeError"), formatError(err, "folders.changeError")); }
+      if (!disposed) { Toast.Error(t(titleKey), formatError(err, fallbackKey)); }
     } finally {
-      folderBusy = false;
-      redraw.Fire();
+      if (key) { busyActions.delete(key); }
+      if (key) { redraw.Fire(); }
     }
   }
 
-  async function refreshCatalog() {
-    try {
-      await callHelper("refresh", {});
-    } catch (err) {
-      if (!disposed) { Toast.Error(t("folders.title"), formatError(err, "folders.changeError")); }
-    }
-  }
+  const chooseFolder = () => runAction("folder", async () => {
+    const picked = await Workspace.PickDirectoryAsync({ title: t("folders.choose") });
+    if (!picked || disposed) { return; }
+    const res = await callHelper("setFolder", { folder: picked });
+    if (res && typeof res.folder === "string") { folderStore.Set(res.folder); }
+  }, "folders.changeError", "folders.changeError");
 
-  async function addUploadedImage() {
-    if (uploadBusy) { return; }
-    uploadBusy = true;
-    redraw.Fire();
-    try {
-      if (getPrefs().images.length >= MAX_UPLOADED_IMAGES) { throw new Error("image.uploadLimitError"); }
-      const paths = await Workspace.PickFileAsync({
-        title: t("image.choose"), multiple: false, extensions: ["png", "jpg", "jpeg", "webp", "gif", "apng"],
-      });
-      if (!paths || !paths.length || disposed) { return; }
-      const file = await callHelper("readLocalFile", { path: paths[0] });
-      if (!file || !file.dataUrl || disposed) { return; }
-      const latest = getPrefs();
-      const nextKey = filenameKey(file.name);
-      const nextBody = imageBase64Body(file.dataUrl);
-      let totalBytes = base64ByteSize(nextBody);
-      for (const saved of latest.images) {
-        const body = imageBase64Body(saved.image);
-        totalBytes += base64ByteSize(body);
-        if (saved.name && filenameKey(saved.name) === nextKey) { throw new Error("image.duplicateName"); }
-        if (nextBody && nextBody === body) { throw new Error("image.duplicateImage"); }
-      }
-      if (latest.images.length >= MAX_UPLOADED_IMAGES || totalBytes > MAX_TOTAL_UPLOADED_BYTES) {
-        throw new Error("image.uploadLimitError");
-      }
-      for (const item of getAllWallpapers()) {
-        const name = fileNameFromId(item.id);
-        if (name && filenameKey(name) === nextKey) { throw new Error("image.duplicateName"); }
-      }
-      const id = "upload:" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
-      updatePrefs((draft) => {
-        draft.images = draft.images.concat([{ id, name: file.name, image: file.dataUrl, animated: Boolean(file.animated) }]);
-        draft.enabled = true;
-        draft.preset = id;
-      });
-    } catch (err) {
-      if (!disposed) { Toast.Error(t("title"), formatError(err)); }
-    } finally {
-      uploadBusy = false;
-      redraw.Fire();
+  const refreshCatalog = () => runAction(null, () => callHelper("refresh", {}), "folders.title", "folders.changeError");
+
+  const addUploadedImage = () => runAction("upload", async () => {
+    if (getPrefs().images.length >= MAX_UPLOADED_IMAGES) { throw new Error("image.uploadLimitError"); }
+    const paths = await Workspace.PickFileAsync({
+      title: t("image.choose"), multiple: false, extensions: ["png", "jpg", "jpeg", "webp", "gif", "apng"],
+    });
+    if (!paths || !paths.length || disposed) { return; }
+    const file = await callHelper("readLocalFile", { path: paths[0] });
+    if (!file || !file.dataUrl || disposed) { return; }
+    const latest = getPrefs();
+    const nextKey = filenameKey(file.name);
+    const nextBody = imageBase64Body(file.dataUrl);
+    let totalBytes = base64ByteSize(nextBody);
+    for (const saved of latest.images) {
+      const body = imageBase64Body(saved.image);
+      totalBytes += base64ByteSize(body);
+      if (saved.name && filenameKey(saved.name) === nextKey) { throw new Error("image.duplicateName"); }
+      if (nextBody && nextBody === body) { throw new Error("image.duplicateImage"); }
     }
-  }
+    if (latest.images.length >= MAX_UPLOADED_IMAGES || totalBytes > MAX_TOTAL_UPLOADED_BYTES) { throw new Error("image.uploadLimitError"); }
+    for (const item of getAllWallpapers()) {
+      const name = fileNameFromId(item.id);
+      if (name && filenameKey(name) === nextKey) { throw new Error("image.duplicateName"); }
+    }
+    const id = "upload:" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+    updatePrefs((draft) => {
+      draft.images = draft.images.concat([{ id, name: file.name, image: file.dataUrl, animated: Boolean(file.animated) }]);
+      draft.enabled = true;
+      draft.preset = id;
+    });
+  }, "title");
 
   function removeUploadedWallpaper(choice) {
     if (!isUploadId(choice.id)) { return; }
@@ -920,6 +896,7 @@ module.exports = plugin.defineWindow(function (ctx) {
   }
 
   catalogStore.Changed.Connect(() => {
+    if (!(catalogStore.Get() || {}).error) { dismissedCatalogError = ""; }
     maybeApplyCliPreview();
     refreshWindow();
   });
@@ -931,10 +908,7 @@ module.exports = plugin.defineWindow(function (ctx) {
     if (uniformsId) { Shaders.ReleaseUniforms(uniformsId); }
     if (sidebarShaderId) { Shaders.Release(sidebarShaderId); }
     if (shaderId) { Shaders.Release(shaderId); }
-    for (const entry of thumbMap.values()) {
-      if (entry.imageId) { releaseTexture(entry.imageId); }
-    }
-    thumbMap.clear();
+    clearThumbnails();
   });
 
   syncActiveMedia();
@@ -968,7 +942,10 @@ module.exports = plugin.defineWindow(function (ctx) {
   });
 
   Theme.Changed.Connect(() => themeSignal.Fire());
-  App.RouteChanged.Connect(applyShader);
+  App.RouteChanged.Connect(() => {
+    if (routeKind() !== "settings") { clearThumbnails(); }
+    applyShader();
+  });
   App.VisibilityChanged.Connect((visible) => {
     windowVisible = Boolean(visible);
     scheduleSlideshow();
@@ -977,47 +954,62 @@ module.exports = plugin.defineWindow(function (ctx) {
 
   // --- UI helpers ---
   const mediaLabel = (item) => ({ video: "Video", html: "HTML" })[item.kind] || "Live";
+  const row = (children, props) => ui.row(Object.assign({ align: "center", gap: 8 }, props), children);
+  const centered = (child, props) => ui.box(Object.assign({ w: "full", h: "full", center: true }, props), [child]);
+  const button = (key, text, onPress, props) => ui.button(Object.assign({ key, text, onPress }, props));
+  const iconButton = (key, icon, label, onPress, props) =>
+    ui.iconButton(Object.assign({ key, icon, label, onPress, size: "small" }, props));
+  const track = (...signals) => signals.forEach((signal) => signal.Version());
+  const choiceText = (item, selected, size, weight) => ui.text(choiceTitle(item), {
+    size, weight: selected ? "semibold" : weight, color: selected ? "text-strong" : "text-base", truncate: true, grow: 1,
+  });
+
+  function tileCard(key, label, onPress, children, props) {
+    return ui.col(Object.assign({
+      key, role: "button", label, radius: 8, clip: 8, fill: "surface-2", hover: "surface-hover",
+      press: "surface-press", border: "border-base", borderWidth: 1, cursor: "pointer", onPress,
+    }, props), children);
+  }
+
+  function switchControl(key, checked, onChange, props) {
+    return ui.switch(Object.assign({ key: "sw-" + key, label: t(key + ".title"), checked,
+      onChange: (ev) => onChange(Boolean(ev.checked)),
+    }, props));
+  }
 
   function renderSlider(key, value, min, max, step, onChange, unit) {
     const pct = clamp((value - min) / (max - min), 0, 1);
-    const stepButton = (dir) =>
-      ui.button({
-        key: key + (dir < 0 ? "-dec" : "-inc"), text: dir < 0 ? "−" : "+",
+    const stepButton = (dir) => button(key + (dir < 0 ? "-dec" : "-inc"), dir < 0 ? "−" : "+",
+      () => onChange(clamp(value + dir * step, min, max)), {
         label: dir < 0 ? "Decrease" : "Increase", variant: "ghost", size: "small",
         disabled: dir < 0 ? value <= min : value >= max,
-        onPress: () => onChange(clamp(value + dir * step, min, max)),
       });
-    return ui.row({ key: key + "-ctrl", align: "center", gap: 8 }, [
+    return row([
       stepButton(-1),
-      ui.box(
-        {
-          key: key + "-track", w: SLIDER_TRACK_W, h: 24, cursor: "pointer",
-          onDrag: (ev) => {
-            if (typeof ev.fx === "number" && Number.isFinite(ev.fx)) {
-              const next = clamp(Math.round(min + ev.fx * (max - min)), min, max);
-              if (next !== value) { onChange(next); }
-            }
-          },
+      ui.box({
+        key: key + "-track", w: SLIDER_TRACK_W, h: 24, cursor: "pointer",
+        onDrag: (ev) => {
+          if (typeof ev.fx === "number" && Number.isFinite(ev.fx)) {
+            const next = clamp(Math.round(min + ev.fx * (max - min)), min, max);
+            if (next !== value) { onChange(next); }
+          }
         },
-        [
-          ui.box({ key: key + "-rail", pin: { top: 10, left: 0, right: 0 }, h: 4, radius: 2, fill: "surface-3" }),
-          ui.box({
-            key: key + "-fill", pin: { top: 10, left: 0 },
-            w: Math.max(4, Math.round(pct * SLIDER_TRACK_W)), h: 4, radius: 2, fill: "accent",
-          }),
-          ui.box({
-            key: key + "-thumb",
-            pin: { top: 5, left: Math.round(pct * (SLIDER_TRACK_W - SLIDER_THUMB_W)) },
-            w: SLIDER_THUMB_W, h: SLIDER_THUMB_W, radius: SLIDER_THUMB_W / 2,
-            fill: "text-strong", border: "border-base", shadow: "raised",
-          }),
-        ],
-      ),
+      }, [
+        ui.box({ key: key + "-rail", pin: { top: 10, left: 0, right: 0 }, h: 4, radius: 2, fill: "surface-3" }),
+        ui.box({ key: key + "-fill", pin: { top: 10, left: 0 },
+          w: Math.max(4, Math.round(pct * SLIDER_TRACK_W)), h: 4, radius: 2, fill: "accent",
+        }),
+        ui.box({ key: key + "-thumb",
+          pin: { top: 5, left: Math.round(pct * (SLIDER_TRACK_W - SLIDER_THUMB_W)) },
+          w: SLIDER_THUMB_W, h: SLIDER_THUMB_W, radius: SLIDER_THUMB_W / 2,
+          fill: "text-strong", border: "border-base", shadow: "raised",
+        }),
+      ]),
       stepButton(1),
       ui.text(String(value) + (unit || "%"), {
         key: key + "-val", w: 44, size: 13, color: "text-weak", tabular: true, textAlign: "end",
       }),
-    ]);
+    ], { key: key + "-ctrl" });
   }
 
   function settingsRow(key, control, description) {
@@ -1044,14 +1036,14 @@ module.exports = plugin.defineWindow(function (ctx) {
     if (thumb.imageId && state && state.status === "loaded") {
       content = ui.image({ key: "thumb-img-" + item.id, image: thumb.imageId, w: "full", h: "full", fit: "cover" });
     } else if (thumb.status === "loading" || (state && state.status === "loading")) {
-      content = ui.box({ w: "full", h: "full", center: true }, [ui.loader({ size: 16 })]);
+      content = centered(ui.loader({ size: 16 }));
     } else if (item.kind === "video" || item.kind === "html") {
       content = ui.col({ w: "full", h: "full", center: true, gap: 4 }, [
         ui.icon("live", { size: 22, color: "icon-weak" }),
         ui.text(mediaLabel(item), { size: 11, color: "text-weaker" }),
       ]);
     } else {
-      content = ui.box({ w: "full", h: "full", center: true }, [ui.icon("wallpaper", { size: 20, color: "icon-weaker" })]);
+      content = centered(ui.icon("wallpaper", { size: 20, color: "icon-weaker" }));
     }
     const children = [content];
     if (live) {
@@ -1060,159 +1052,121 @@ module.exports = plugin.defineWindow(function (ctx) {
       }, [ui.text(mediaLabel(item).toUpperCase(), { size: 10, weight: "semibold", color: "#ffffff" })]));
     }
     if (isUploadId(item.id)) {
-      children.push(ui.box({ key: "rm-wrap-" + item.id, pin: { top: 4, right: 4 } }, [ui.iconButton({
-        key: "rm-btn-" + item.id, icon: "close", label: t("image.remove") + ": " + choiceTitle(item),
-        size: "small", variant: "neutral", onPress: () => removeUploadedWallpaper(item),
-      })]));
+      children.push(ui.box({ key: "rm-wrap-" + item.id, pin: { top: 4, right: 4 } }, [
+        iconButton("rm-btn-" + item.id, "close", t("image.remove") + ": " + choiceTitle(item),
+          () => removeUploadedWallpaper(item), { variant: "neutral" }),
+      ]));
     }
-    return ui.col({
-      key: "tile-" + item.id, role: "button", label: choiceTitle(item), radius: 8, clip: 8,
-      fill: selected ? "surface-selected" : "surface-2", hover: "surface-hover", press: "surface-press",
-      border: selected ? "accent" : "border-weak", borderWidth: selected ? 2 : 1,
-      cursor: "pointer", onPress: () => selectWallpaper(item.id),
-    }, [
+    return tileCard("tile-" + item.id, choiceTitle(item), () => selectWallpaper(item.id), [
       ui.box({ w: "full", aspect: 1.6, fill: "surface-3", clip: true }, children),
-      ui.row({ w: "full", px: 8, py: 6, align: "center", gap: 6 }, [
-        ui.text(choiceTitle(item), {
-          size: 12, weight: selected ? "semibold" : "medium", color: selected ? "text-strong" : "text-base",
-          truncate: true, grow: 1,
-        }),
+      row([
+        choiceText(item, selected, 12, "medium"),
         live ? ui.icon("live", { size: 12, color: "icon-weak" }) : null,
-      ]),
-    ]);
+      ], { w: "full", px: 8, py: 6, gap: 6 }),
+    ], { fill: selected ? "surface-selected" : "surface-2",
+      border: selected ? "accent" : "border-weak", borderWidth: selected ? 2 : 1 });
   }
 
   function uploadTile() {
+    const uploadBusy = busyActions.has("upload");
     const label = t(uploadBusy ? "image.loading" : "image.choose");
-    return ui.col({
-      key: "tile-add-image", role: "button", label, radius: 8, clip: 8,
-      fill: "surface-2", hover: "surface-hover", press: "surface-press", border: "border-base", borderWidth: 1,
-      cursor: "pointer", disabled: uploadBusy, onPress: () => { void addUploadedImage(); },
-    }, [
+    return tileCard("tile-add-image", label, () => { void addUploadedImage(); }, [
       ui.box({ w: "full", aspect: 1.6, center: true }, [
         uploadBusy ? ui.loader({ size: 18 }) : ui.text("+", { size: 28, weight: "regular", color: "text-weak" }),
       ]),
       ui.row({ w: "full", px: 8, py: 6, center: true }, [
         ui.text(label, { size: 12, color: "text-weak", truncate: true }),
       ]),
+    ], { disabled: uploadBusy });
+  }
+
+  function setGalleryFilter(value) {
+    galleryFilter = value;
+    galleryExpanded = false;
+    redraw.Fire();
+  }
+
+  function galleryError(error) {
+    if (!error || error === dismissedCatalogError) { return null; }
+    return row([
+      ui.text(formatCatalogError(error), { size: 12, color: "text-base", wrap: true, grow: 1 }),
+      iconButton("btn-dismiss-error", "close", "Dismiss", () => {
+        dismissedCatalogError = error;
+        redraw.Fire();
+      }, { variant: "ghost" }),
+    ], { key: "sec-gallery-error", w: "full", px: 10, py: 8, radius: 6, fill: "status-warning-bg",
+      align: "start", justify: "between" });
+  }
+
+  function renderGallery(prefs, cat, all) {
+    const selected = getSelectedChoice();
+    const filtered = galleryFilter === "all" ? all : all.filter((item) => isLiveChoice(item) === (galleryFilter === "live"));
+    const visible = galleryExpanded ? filtered : filtered.slice(0, COLLAPSED_TILE_LIMIT);
+    const tiles = visible.map((item) => galleryTile(item, selected ? selected.id : prefs.preset)).concat([uploadTile()]);
+    return ui.col({ key: "sec-gallery", w: "full", fill: "surface-1", border: "border-weak", radius: 10, pad: 16, gap: 12 }, [
+      row([
+        ui.text(t("preset.title"), { size: 14, weight: "medium", color: "text-strong" }),
+        row([
+          selectControl("gallery", galleryFilter, ["all", "static", "live"], setGalleryFilter, "gallery.filter"),
+          selectControl("fit", prefs.fit, ["cover", "contain"], (value) => setPref("fit", value)),
+        ]),
+      ], { w: "full", justify: "between", gap: 12 }),
+      galleryError(cat.error),
+      ui.box({ key: "gallery-grid", w: "full", cols: 3, gap: 10 }, tiles),
+      !filtered.length ? ui.text(t("gallery.empty"), { size: 12, color: "text-weak" }) : null,
+      galleryExpanded || filtered.length > COLLAPSED_TILE_LIMIT
+        ? ui.row({ w: "full", justify: "center", pt: 4 }, [
+            button("btn-toggle-expand", t(galleryExpanded ? "gallery.showLess" : "gallery.showMore"), () => {
+              galleryExpanded = !galleryExpanded;
+              redraw.Fire();
+            }, { variant: "ghost", size: "small" }),
+          ]) : null,
     ]);
+  }
+
+  function slideshowRows(prefs) {
+    const rows = [settingsRow("slideshow", switchControl("slideshow", prefs.slideshow, (value) => setPref("slideshow", value)))];
+    if (prefs.slideshow) {
+      rows.push(
+        settingsRow("transition", selectControl("transition", prefs.transition, ["none", "fade"], (value) => setPref("transition", value))),
+        settingsRow("duration", row([
+          ui.field({ key: "fld-duration", w: 88, editor: durationEditor, invalid: durationInvalid, label: t("duration.title") }),
+          ui.text("s", { size: 13, color: "text-weak" }),
+        ], { gap: 6 })),
+      );
+    }
+    return rows;
   }
 
   // --- Settings > Wallpapers ---
   ctx.AddSettingsPage({
     id: "wallpaper", title: t("title"), description: t("description"), icon: "wallpaper",
-    entries: [
-      { id: "wallpaper-enabled", title: t("enabled.title"), keywords: "wallpaper backdrop background" },
-      { id: "wallpaper-folders", title: t("folders.title"), keywords: "wallpaper folder local directory" },
-      { id: "wallpaper-preset", title: t("preset.title"), keywords: "wallpaper gallery image upload fit" },
-      { id: "wallpaper-slideshow", title: t("slideshow.title"), keywords: "wallpaper slideshow cycle duration fade" },
-      { id: "wallpaper-tint", title: t("tint.title"), keywords: "wallpaper tint opacity contrast" },
-      { id: "wallpaper-brightness", title: t("brightness.title"), keywords: "wallpaper brightness dark light" },
-      { id: "wallpaper-blur", title: t("blur.title"), keywords: "wallpaper blur soft frost glass" },
-    ],
+    entries: Object.entries({
+      enabled: "backdrop background", folders: "folder local directory", preset: "gallery image upload fit",
+      slideshow: "slideshow cycle duration fade", tint: "tint opacity contrast",
+      brightness: "brightness dark light", blur: "blur soft frost glass",
+    }).map(([key, keywords]) => ({ id: "wallpaper-" + key, title: t(key + ".title"), keywords: "wallpaper " + keywords })),
     render: () => {
-      [redraw, prefsStore, catalogStore, durationEditor].forEach((signal) => signal.Version());
-
+      track(redraw, prefsStore, catalogStore, durationEditor);
       const prefs = getPrefs();
       const cat = catalogStore.Get() || {};
       const all = getAllWallpapers();
-      const selected = getSelectedChoice();
-      const filtered =
-        galleryFilter === "all" ? all : all.filter((item) => isLiveChoice(item) === (galleryFilter === "live"));
-      const visible = galleryExpanded ? filtered : filtered.slice(0, COLLAPSED_TILE_LIMIT);
-      const tiles = visible.map((item) => galleryTile(item, selected ? selected.id : prefs.preset)).concat([uploadTile()]);
       const folder = cat.folderLabel || cat.folder || "";
-
-      const slideshowRows = [settingsRow("slideshow", ui.switch({
-        key: "sw-slideshow", label: t("slideshow.title"), checked: prefs.slideshow,
-        onChange: (ev) => setPref("slideshow", Boolean(ev.checked)),
-      }))];
-      if (prefs.slideshow) {
-        slideshowRows.push(
-          settingsRow("transition", selectControl("transition", prefs.transition,
-            ["none", "fade"], (value) => setPref("transition", value))),
-          settingsRow("duration", ui.row({ align: "center", gap: 6 }, [
-            ui.field({
-              key: "fld-duration", w: 88, editor: durationEditor, invalid: durationInvalid, label: t("duration.title"),
-            }),
-            ui.text("s", { size: 13, color: "text-weak" }),
-          ])),
-        );
-      }
-
+      const folderBusy = busyActions.has("folder");
       return ui.col({ key: "wallpaper-settings-root", w: "full", gap: 16 }, [
         ui.settingsList({ key: "sec-general" }, [
-          settingsRow("enabled", ui.switch({
-            key: "sw-enabled", label: t("enabled.title"), checked: prefs.enabled,
-            disabled: !prefs.enabled && !all.length, onChange: (ev) => setEnabled(Boolean(ev.checked)),
-          }), ""),
-          settingsRow(
-            "folders",
-            ui.row({ align: "center", gap: 8 }, [
-              folder
-                ? ui.button({
-                    key: "btn-refresh-folder", text: "Refresh", variant: "ghost", size: "small",
-                    onPress: () => { void refreshCatalog(); },
-                  })
-                : null,
-              ui.button({
-                key: "btn-choose-folder", text: t("folders.choose"), loading: folderBusy, disabled: folderBusy,
-                onPress: () => { void chooseFolder(); },
-              }),
-            ]),
-            t("folders.description") + (folder ? "\n" + folder : ""),
-          ),
+          settingsRow("enabled", switchControl("enabled", prefs.enabled, setEnabled, { disabled: !prefs.enabled && !all.length }), ""),
+          settingsRow("folders", row([
+            folder ? button("btn-refresh-folder", "Refresh", () => { void refreshCatalog(); }, { variant: "ghost", size: "small" }) : null,
+            button("btn-choose-folder", t("folders.choose"), () => { void chooseFolder(); }, { loading: folderBusy, disabled: folderBusy }),
+          ]), t("folders.description") + (folder ? "\n" + folder : "")),
         ]),
-        ui.col(
-          { key: "sec-gallery", w: "full", fill: "surface-1", border: "border-weak", radius: 10, pad: 16, gap: 12 },
-          [
-            ui.row({ w: "full", align: "center", justify: "between", gap: 12 }, [
-              ui.text(t("preset.title"), { size: 14, weight: "medium", color: "text-strong" }),
-              ui.row({ align: "center", gap: 8 }, [
-                selectControl(
-                  "gallery",
-                  galleryFilter,
-                  ["all", "static", "live"],
-                  (value) => {
-                    galleryFilter = value;
-                    galleryExpanded = false;
-                    redraw.Fire();
-                  },
-                  "gallery.filter",
-                ),
-                selectControl("fit", prefs.fit, ["cover", "contain"], (value) => setPref("fit", value)),
-              ]),
-            ]),
-            cat.error
-              ? ui.box({ w: "full", px: 10, py: 8, radius: 6, fill: "status-warning-bg" }, [
-                  ui.text(formatCatalogError(cat.error), { size: 12, color: "text-base", wrap: true }),
-                ])
-              : null,
-            ui.box({ key: "gallery-grid", w: "full", cols: 3, gap: 10 }, tiles),
-            !filtered.length ? ui.text(t("gallery.empty"), { size: 12, color: "text-weak" }) : null,
-            galleryExpanded || filtered.length > COLLAPSED_TILE_LIMIT
-              ? ui.row({ w: "full", justify: "center", pt: 4 }, [
-                  ui.button({
-                    key: "btn-toggle-expand",
-                    text: t(galleryExpanded ? "gallery.showLess" : "gallery.showMore"),
-                    variant: "ghost", size: "small",
-                    onPress: () => {
-                      galleryExpanded = !galleryExpanded;
-                      redraw.Fire();
-                    },
-                  }),
-                ])
-              : null,
-          ],
-        ),
-        ui.settingsList({ key: "sec-slideshow", title: "Slideshow" }, slideshowRows),
+        renderGallery(prefs, cat, all),
+        ui.settingsList({ key: "sec-slideshow", title: "Slideshow" }, slideshowRows(prefs)),
         ui.settingsList({ key: "sec-appearance", title: "Appearance" }, [
-          settingsRow("tint", renderSlider("tint", prefs.tint, 0, 100, 5, (value) => setPref("tint", value))),
-          settingsRow("brightness", renderSlider("brightness", prefs.brightness,
-            25, 150, 5, (value) => setPref("brightness", value))),
-          settingsRow("blur", renderSlider("blur", prefs.blur,
-            0, 20, 1, (value) => setPref("blur", value), "px")),
-        ]),
+          ["tint", 0, 100, 5], ["brightness", 25, 150, 5], ["blur", 0, 20, 1, "px"],
+        ].map(([key, min, max, step, unit]) =>
+          settingsRow(key, renderSlider(key, prefs[key], min, max, step, (value) => setPref(key, value), unit)))),
       ]);
     },
   });
@@ -1246,7 +1200,7 @@ module.exports = plugin.defineWindow(function (ctx) {
   ctx.AddDialog({
     id: "picker", title: t("picker.title"), size: "tall",
     render: () => {
-      [redraw, prefsStore, catalogStore, searchEditor].forEach((signal) => signal.Version());
+      track(redraw, prefsStore, catalogStore, searchEditor);
 
       const prefs = getPrefs();
       const all = getAllWallpapers();
@@ -1257,31 +1211,23 @@ module.exports = plugin.defineWindow(function (ctx) {
       const options = rows.length
         ? rows.map((item, index) => {
             const current = Boolean(selected && item.id === selected.id);
-            return ui.option(
-              {
-                key: "pick-opt-" + item.id, selected: index === pickerActiveIdx, label: choiceTitle(item),
-                w: "full", px: 10, py: 7, radius: 6, hover: "surface-hover", cursor: "pointer",
-                onHover: (ev) => {
-                  if (ev.entered && pickerActiveIdx !== index) {
-                    pickerActiveIdx = index;
-                    redraw.Fire();
-                  }
-                },
-                onPress: () => selectWallpaper(item.id),
+            return ui.option({
+              key: "pick-opt-" + item.id, selected: index === pickerActiveIdx, label: choiceTitle(item),
+              w: "full", px: 10, py: 7, radius: 6, hover: "surface-hover", cursor: "pointer",
+              onHover: (ev) => {
+                if (ev.entered && pickerActiveIdx !== index) {
+                  pickerActiveIdx = index;
+                  redraw.Fire();
+                }
               },
-              [
-                ui.row({ w: "full", align: "center", gap: 8 }, [
-                  ui.text(choiceTitle(item), {
-                    size: 13,
-                    weight: current ? "semibold" : "regular",
-                    color: current ? "text-strong" : "text-base",
-                    truncate: true, grow: 1,
-                  }),
-                  isLiveChoice(item) ? ui.badge({ text: mediaLabel(item) }) : null,
-                  current ? ui.icon("check", { size: 14, color: "accent" }) : null,
-                ]),
-              ],
-            );
+              onPress: () => selectWallpaper(item.id),
+            }, [
+              row([
+                choiceText(item, current, 13, "regular"),
+                isLiveChoice(item) ? ui.badge({ text: mediaLabel(item) }) : null,
+                current ? ui.icon("check", { size: 14, color: "accent" }) : null,
+              ], { w: "full" }),
+            ]);
           })
         : [ui.box({ w: "full", py: 24, center: true }, [ui.text(t("picker.empty"), { size: 13, color: "text-weak" })])];
 
@@ -1294,26 +1240,16 @@ module.exports = plugin.defineWindow(function (ctx) {
             keys: ["ArrowUp", "ArrowDown", "Escape"],
           }),
         ]),
-        ui.listbox(
-          { key: "picker-list", w: "full", shrink: true, minH: 0, maxH: 320, scrollY: true, px: 12, py: 4, gap: 2 },
-          options,
-        ),
+        ui.listbox({ key: "picker-list", w: "full", shrink: true, minH: 0, maxH: 320, scrollY: true, px: 12, py: 4, gap: 2 }, options),
         ui.divider(),
-        ui.row({ w: "full", px: 16, pt: 2, pb: 14, align: "center", justify: "between", gap: 8 }, [
-          ui.button({
-            key: "picker-toggle",
-            text: t(prefs.enabled ? "picker.disable" : "picker.enable"),
-            variant: "neutral", disabled: !prefs.enabled && !all.length,
-            onPress: () => setEnabled(!prefs.enabled),
-          }),
-          ui.button({
-            key: "picker-open-settings", text: t("picker.settings"), variant: "ghost",
-            onPress: () => {
-              Dialog.Close();
-              Layout.OpenSettings("wallpaper");
-            },
-          }),
-        ]),
+        row([
+          button("picker-toggle", t(prefs.enabled ? "picker.disable" : "picker.enable"), () => setEnabled(!prefs.enabled),
+            { variant: "neutral", disabled: !prefs.enabled && !all.length }),
+          button("picker-open-settings", t("picker.settings"), () => {
+            Dialog.Close();
+            Layout.OpenSettings("wallpaper");
+          }, { variant: "ghost" }),
+        ], { w: "full", px: 16, pt: 2, pb: 14, justify: "between" }),
       ]);
     },
   });

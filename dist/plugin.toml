@@ -1,6 +1,6 @@
 id = "wallpaper"
 name = "Wallpapers"
-version = "0.5.1"
+version = "0.5.2"
 contract = "1.22"
 description = "Use your own local wallpapers in OpenCode (Rune)"
 entry = "init.js"

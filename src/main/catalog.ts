@@ -9,11 +9,13 @@ import { mediaTypeForPath } from "../shared/media-types"
 import { abortReason, WallpaperError } from "../shared/wallpaper-error"
 
 export type OpenedWallpaperMedia = { file: FileHandle; size: number; type: string; version: string }
+export type ReadWallpaperBytes = { bytes: Buffer; type: string }
 export interface CatalogOptions { limits?: ScanLimits }
 export interface WallpaperCatalog {
   state(): CatalogState
   refresh(): Promise<boolean>
   read(request: ImageRequest, signal?: AbortSignal): Promise<string>
+  readBytes(request: ImageRequest, signal?: AbortSignal): Promise<ReadWallpaperBytes>
   openMedia(request: ImageRequest, signal?: AbortSignal): Promise<OpenedWallpaperMedia>
   dispose(): void
 }
@@ -66,7 +68,7 @@ async function openVersionedFile(entry: CachedWallpaperEntry, signal: AbortSigna
     throw error
   }
 }
-async function readImage(entry: CachedWallpaperEntry, signal: AbortSignal): Promise<string> {
+async function readImageBytes(entry: CachedWallpaperEntry, signal: AbortSignal): Promise<ReadWallpaperBytes> {
   if (entry.image.kind) {
     throw new WallpaperError("image.useMediaUrl")
   }
@@ -86,7 +88,7 @@ async function readImage(entry: CachedWallpaperEntry, signal: AbortSignal): Prom
     if (fileStamp(await file.stat()) !== version) {
       throw new WallpaperError("image.changed")
     }
-    return `data:${type};base64,${buffer.subarray(0, total).toString("base64")}`
+    return { bytes: buffer.subarray(0, total), type }
   } finally {
     await file.close()
   }
@@ -94,7 +96,7 @@ async function readImage(entry: CachedWallpaperEntry, signal: AbortSignal): Prom
 
 class Catalog implements WallpaperCatalog {
   private readonly lifetime = new AbortController()
-  private readonly reads = createConcurrencyLimiter(2)
+  private readonly reads = createConcurrencyLimiter(4)
   private readonly watcher: FolderWatcher
   private value: CatalogState
   private cache = new Map<string, CachedWallpaperEntry>()
@@ -213,8 +215,12 @@ class Catalog implements WallpaperCatalog {
     this.pending ??= this.drain()
     return this.pending
   }
-  read(request: ImageRequest, signal?: AbortSignal): Promise<string> {
-    return this.reads.run((active) => readImage(this.entry(request), active), this.signal(signal))
+  readBytes(request: ImageRequest, signal?: AbortSignal): Promise<ReadWallpaperBytes> {
+    return this.reads.run((active) => readImageBytes(this.entry(request), active), this.signal(signal))
+  }
+  async read(request: ImageRequest, signal?: AbortSignal): Promise<string> {
+    const { bytes, type } = await this.readBytes(request, signal)
+    return `data:${type};base64,${bytes.toString("base64")}`
   }
   async openMedia(request: ImageRequest, signal?: AbortSignal): Promise<OpenedWallpaperMedia> {
     const active = this.signal(signal)
@@ -238,6 +244,7 @@ export function createCatalog(folder: string, changed: () => void, options: Cata
   return {
     state: () => catalog.state(), refresh: () => catalog.refresh(),
     read: (request, signal) => catalog.read(request, signal),
+    readBytes: (request, signal) => catalog.readBytes(request, signal),
     openMedia: (request, signal) => catalog.openMedia(request, signal), dispose: () => { catalog.dispose() },
   }
 }
