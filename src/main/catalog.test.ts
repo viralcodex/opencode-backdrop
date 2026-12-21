@@ -317,7 +317,7 @@ test.each(["root", "ancestor"])("recovers native watching after %s replacement",
   }
   await mkdir(folder, { recursive: true })
   await Bun.write(path.join(folder, "restored.svg"), svg)
-  await catalog.until(() => catalog.state().images[0]?.title === "restored")
+  await catalog.until(() => catalog.state().images[0]?.title === "restored" && catalog.state().error === "")
   expect(catalog.state().error).toBe("")
   await Bun.write(path.join(folder, "new.svg"), svg)
   await catalog.until(() => catalog.state().images.length === 2)
