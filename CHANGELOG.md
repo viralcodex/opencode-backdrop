@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.2
+
+- Fix "Show more" crashing the Settings page and failing to load SVG thumbnails: downscale raster thumbnails to 360px JPEG on macOS (`/usr/bin/sips`) and rewrite SVG thumbnail `width`/`height` (including `viewBox`-only SVGs) to fit within 360px on all platforms.
+- Key the image refcount map by short wallpaper IDs instead of full base64 `data:` URLs, recover automatically if the host image cache evicts a thumbnail handle, and release all gallery thumbnail GPU textures when leaving Settings.
+- Add a close (`x`) button to the gallery warning banner so catalog file errors can be dismissed until a new error appears.
+- Drop the duplicate stdin JSON-RPC `init` handshake by passing the initial folder via `argv[2]`, and deduplicate WGSL shader span helpers and Settings UI builders.
+
 ## 0.5.1
 
 - Add a Wallpaper blur slider (0 to 20px) under Settings > Wallpapers > Appearance, using a 17-tap Vogel disk Gaussian blur in the content shader with zero extra texture taps when blur is 0 or on opaque UI pixels.
