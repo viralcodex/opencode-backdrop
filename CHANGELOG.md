@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.2
+
+- Keep the right side panel (`Context`, `Changes`, `Files`, `Browser`, `Terminal`, and the empty launcher) plain by clipping the wallpaper at the dark gutter between the main section and the side panel, including in shared side panel mode (`general.sharedSidePanel`) where `Layout.RegionOpen()` only reports per-session state.
+- Remove dark anti-aliasing halos around thin text and icons over bright wallpaper areas by re-compositing `bg-base`-adjacent fringes over the wallpaper while keeping cards and sidebars opaque.
+- Simplify the Home/Draft wordmark span check and make the 16-tap blur loop branchless so cold Apple Metal shader compilation finishes in ~0.4s instead of stalling.
+
 ## 0.5.1
 
 - Add a Wallpaper blur slider (0 to 20px) under Settings > Wallpapers > Appearance, using a 17-tap Vogel disk Gaussian blur in the content shader with zero extra texture taps when blur is 0 or on opaque UI pixels.
