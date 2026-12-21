@@ -33,7 +33,7 @@ const harness = `(async () => {
         Version() { return 0; }, Changed: changed });
     }
     return stores.get(name); }
-  let route = { kind: "session" }, imageLoads = 0;
+  let route = { kind: "session" }, imageLoads = 0, narrow = false, regionOpen = true, sideWidth = 420;
   const loadSizes = [];
   const routeChanged = signal(), disposing = signal(), tick = () => new Promise((r) => setTimeout(r, 0));
   const colors = { "bg-base": "16", "bg-weak": "08", "surface-1": "19", "surface-2": "1c",
@@ -56,7 +56,8 @@ const harness = `(async () => {
     Theme: { Resolve(token) { return "#" + (colors[token] || "00").repeat(3) + "ff"; }, Changed: signal() },
     WebSocket: {}, Workspace: {}, Http: {}, Dialog: { Close() { dialogCloses++; } },
     Toast: { Error(t, d) { log.push("toast " + d); } },
-    I18n: { T(key) { return key; }, Has() { return false; } }, Layout: { Narrow() { return false; } },
+    I18n: { T(key) { return key; }, Has() { return false; } },
+    Layout: { Narrow() { return narrow; }, RegionOpen() { return regionOpen; }, SideWidth() { return sideWidth; } },
     App: { Arg() { return null; }, Route() { return route; }, RouteChanged: routeChanged,
       VisibilityChanged: signal(), ReducedMotion() { return false; } }
   };
@@ -71,6 +72,16 @@ const harness = `(async () => {
   const liveShaders = () => shaders.filter((s) => !s.withdrawn);
   const active = liveShaders().map((s) => ({ target: s.target, uniformId: s.spec.uniformId,
     textures: s.spec.textures.map((t) => ({ image: t.image.id, fit: t.fit })) }));
+  const sessionUniforms = uniformSnapshots[uniformSnapshots.length - 1] || [];
+  const overlaySlot = slots.find((s) => s.at === "window.overlay");
+  sideWidth = 500; overlaySlot.render(view, { width: 1200, height: 800 }); await tick();
+  const resizedClip = (uniformSnapshots[uniformSnapshots.length - 1] || [])[16];
+  regionOpen = false; overlaySlot.render(view, { width: 1200, height: 800 }); await tick();
+  const closedClip = (uniformSnapshots[uniformSnapshots.length - 1] || [])[16];
+  regionOpen = true; narrow = true; overlaySlot.render(view, { width: 1200, height: 800 }); await tick();
+  const narrowClip = (uniformSnapshots[uniformSnapshots.length - 1] || [])[16];
+  narrow = false; route = { kind: "draft" }; routeChanged.Fire(route); await tick();
+  const draftClip = (uniformSnapshots[uniformSnapshots.length - 1] || [])[16];
   route = { kind: "settings" }; routeChanged.Fire(route);
   const settingsPage = pages[0].render(view), inSettings = liveShaders().length;
   function nodes(node) {
@@ -117,7 +128,8 @@ const harness = `(async () => {
   return { pages: pages.map((p) => p.id), commands: commands.map((c) => c.slash && c.slash.name), slashArguments,
     overlay, active, inSettings, onHome, settingsPage: Boolean(settingsPage), pageKeys, pickerClosedOnActions,
     errorShown, errorAfterDismiss, page1Tiles, page2Tiles,
-    thumbReleasedBeforeDispose, loadSizes, switchedTexture, beforeTheme, shaderSources, lastUniforms, log };
+    thumbReleasedBeforeDispose, loadSizes, switchedTexture, beforeTheme, shaderSources, sessionUniforms,
+    resizedClip, closedClip, narrowClip, draftClip, lastUniforms, log };
 })()`
 
 test("native plugin draws content with a sidebar guard, hidden in Settings", async () => {
@@ -156,9 +168,11 @@ test("native plugin draws content with a sidebar guard, hidden in Settings", asy
   })
   assert(registered !== null && typeof registered === "object")
   assert("log" in registered && "shaderSources" in registered && "lastUniforms" in registered
-    && "pageKeys" in registered && "loadSizes" in registered && "switchedTexture" in registered)
+    && "sessionUniforms" in registered && "pageKeys" in registered && "loadSizes" in registered
+    && "switchedTexture" in registered)
   const log = strings(registered.log), shaderSources = strings(registered.shaderSources)
-  const lastUniforms = numbers(registered.lastUniforms), pageKeys = strings(registered.pageKeys)
+  const lastUniforms = numbers(registered.lastUniforms), sessionUniforms = numbers(registered.sessionUniforms)
+  const pageKeys = strings(registered.pageKeys)
   const loadSizes = numbers(registered.loadSizes)
   expect(loadSizes).toContain(360)
   expect(loadSizes).toContain(3840)
@@ -180,9 +194,12 @@ test("native plugin draws content with a sidebar guard, hidden in Settings", asy
   }
   expect(shaderSources[0]).toContain("in_wordmark_block")
   expect(shaderSources[0]).toContain("sample_wall_blurred")
+  expect(shaderSources[0]).toContain("touches_bg")
   expect(shaderSources[1]).toContain("rune_param(7u)")
   expect(shaderSources[1]).toContain("2.0 / 255.0")
-  expect(lastUniforms).toHaveLength(16)
+  expect(lastUniforms).toHaveLength(17)
+  expect(sessionUniforms[16]).toBe(432) // open right side panel clipped on session (420 + 12pt inset/gutter)
+  expect(registered).toMatchObject({ resizedClip: 512, closedClip: 0, narrowClip: 0, draftClip: 0 })
   const [keepLo, keepHi] = lastUniforms.slice(6, 8)
   assert(typeof keepLo === "number" && typeof keepHi === "number")
   expect(keepLo).toBeGreaterThan(0)
@@ -192,4 +209,5 @@ test("native plugin draws content with a sidebar guard, hidden in Settings", asy
   expect(lastUniforms.slice(11, 14)).toEqual([238 / 255, 238 / 255, 238 / 255]) // text-strong
   expect(lastUniforms[14]).toBe(1) // isHome
   expect(lastUniforms[15]).toBe(12) // blur
+  expect(lastUniforms[16]).toBe(0) // rightClip is 0 on home
 })
