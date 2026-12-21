@@ -18,7 +18,8 @@ test("native manifest declares the helper's and shader's privileged capabilities
 
 // Exercise the native plugin in a fake host, including gallery ownership across repeated toggles.
 const harness = `(async () => {
-  const slots = [], commands = [], pages = [], shaders = [], log = [], stores = new Map();
+  const slots = [], commands = [], pages = [], dialogs = [], shaders = [], log = [], stores = new Map();
+  let dialogCloses = 0;
   const shaderSources = [], uniformSnapshots = [], image = {
     id: "upload:test", name: "test.png", image: "data:image/png;base64,test" };
   function signal() {
@@ -53,7 +54,8 @@ const harness = `(async () => {
         return { Withdraw() { entry.withdrawn = true; } }; } },
     System: { Now() { return 0; } },
     Theme: { Resolve(token) { return "#" + (colors[token] || "00").repeat(3) + "ff"; }, Changed: signal() },
-    WebSocket: {}, Workspace: {}, Http: {}, Dialog: {}, Toast: { Error(t, d) { log.push("toast " + d); } },
+    WebSocket: {}, Workspace: {}, Http: {}, Dialog: { Close() { dialogCloses++; } },
+    Toast: { Error(t, d) { log.push("toast " + d); } },
     I18n: { T(key) { return key; }, Has() { return false; } }, Layout: { Narrow() { return false; } },
     App: { Arg() { return null; }, Route() { return route; }, RouteChanged: routeChanged,
       VisibilityChanged: signal(), ReducedMotion() { return false; } }
@@ -62,7 +64,7 @@ const harness = `(async () => {
     CreateEditor(initial) { return { Text() { return initial; }, Focused() { return false; }, Version() { return 0; },
       Changed: signal(), Submitted: signal(), FocusChanged: signal(), KeyPressed: signal() }; },
     AddSlot(spec) { slots.push(spec); }, AddCommand(spec) { commands.push(spec); },
-    AddSettingsPage(spec) { pages.push(spec); }, AddDialog() {} });
+    AddSettingsPage(spec) { pages.push(spec); }, AddDialog(spec) { dialogs.push(spec); } });
   await tick(); const view = { dark: true, reducedMotion: false }, beforeTheme = shaders.length;
   const overlay = slots.find((s) => s.at === "window.overlay").render(view, { width: 1200, height: 800 });
   await tick();
@@ -91,9 +93,15 @@ const harness = `(async () => {
     id: "upload:second", name: "second.png", image: "data:image/png;base64,second" }] });
   await tick();
   const switchedTexture = liveShaders().find((s) => s.target === "content").spec.textures[1].image.id;
+  const pickerNodes = nodes(dialogs[0].render(view));
+  pickerNodes.find((n) => n.props && n.props.key === "pick-opt-" + image.id).props.onPress();
+  pickerNodes.find((n) => n.props && n.props.key === "picker-toggle").props.onPress();
+  pickerNodes.find((n) => n.props && n.props.key === "picker-toggle").props.onPress();
+  const pickerClosedOnActions = dialogCloses;
   const lastUniforms = uniformSnapshots[uniformSnapshots.length - 1] || []; disposing.Fire();
-  return { pages: pages.map((p) => p.id), commands: commands.map((c) => c.slash && c.slash.name),
-    overlay, active, inSettings, onHome, settingsPage: Boolean(settingsPage), pageKeys,
+  const slashArguments = Boolean(commands.find((c) => c.slash && c.slash.name === "wallpaper").slash.arguments);
+  return { pages: pages.map((p) => p.id), commands: commands.map((c) => c.slash && c.slash.name), slashArguments,
+    overlay, active, inSettings, onHome, settingsPage: Boolean(settingsPage), pageKeys, pickerClosedOnActions,
     thumbReleasedBeforeDispose, loadSizes, switchedTexture, beforeTheme, shaderSources, lastUniforms, log };
 })()`
 
@@ -127,8 +135,8 @@ test("native plugin draws content with a sidebar guard, hidden in Settings", asy
       ] },
       { target: "sidebar", uniformId: "uniforms:1", textures: [] },
     ],
-    inSettings: 0, onHome: 2, settingsPage: true, beforeTheme: 0,
-    thumbReleasedBeforeDispose: false,
+    inSettings: 0, onHome: 2, settingsPage: true, beforeTheme: 0, slashArguments: false,
+    thumbReleasedBeforeDispose: false, pickerClosedOnActions: 0,
   })
   assert(registered !== null && typeof registered === "object")
   assert("log" in registered && "shaderSources" in registered && "lastUniforms" in registered

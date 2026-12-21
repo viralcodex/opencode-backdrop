@@ -1231,10 +1231,7 @@ module.exports = plugin.defineWindow(function (ctx) {
   searchEditor.Submitted.Connect(() => {
     const rows = getFilteredPickerRows();
     const picked = rows[pickerActiveIdx] || rows[0];
-    if (picked) {
-      selectWallpaper(picked.id);
-      Dialog.Close();
-    }
+    if (picked) { selectWallpaper(picked.id); }
   });
   searchEditor.KeyPressed.Connect((key) => {
     if (key === "Escape") { return void Dialog.Close(); }
@@ -1270,10 +1267,7 @@ module.exports = plugin.defineWindow(function (ctx) {
                     redraw.Fire();
                   }
                 },
-                onPress: () => {
-                  selectWallpaper(item.id);
-                  Dialog.Close();
-                },
+                onPress: () => selectWallpaper(item.id),
               },
               [
                 ui.row({ w: "full", align: "center", gap: 8 }, [
@@ -1310,10 +1304,7 @@ module.exports = plugin.defineWindow(function (ctx) {
             key: "picker-toggle",
             text: t(prefs.enabled ? "picker.disable" : "picker.enable"),
             variant: "neutral", disabled: !prefs.enabled && !all.length,
-            onPress: () => {
-              setEnabled(!prefs.enabled);
-              Dialog.Close();
-            },
+            onPress: () => setEnabled(!prefs.enabled),
           }),
           ui.button({
             key: "picker-open-settings", text: t("picker.settings"), variant: "ghost",
@@ -1336,7 +1327,7 @@ module.exports = plugin.defineWindow(function (ctx) {
   ctx.AddCommand({
     id: "choose", title: t("picker.title"), description: t("picker.description"),
     keywords: "wallpaper background image backdrop",
-    slash: { name: "wallpaper", arguments: true },
+    slash: { name: "wallpaper" },
     run: async (input) => {
       const arg = String(input || "").trim();
       const lower = arg.toLowerCase();
