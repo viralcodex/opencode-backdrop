@@ -11,6 +11,7 @@ const COLLAPSED_TILE_LIMIT = 5;
 const SLIDER_TRACK_W = 160;
 const SLIDER_THUMB_W = 14;
 const MAX_TEXTURE_SIZE = 3840;
+const THUMB_TEXTURE_SIZE = 360;
 const FADE_SECONDS = 0.8;
 const WALLPAPER_OFF_ID = "off";
 const WALLPAPER_EXT_RE = /\.(?:png|jpe?g|webp|svg|gif|apng|mp4|webm|html?)$/i;
@@ -412,12 +413,20 @@ module.exports = plugin.defineWindow(function (ctx) {
   const imageRefs = new Map();
   const imageSources = new Map();
 
-  function loadImage(source) {
-    let entry = imageSources.get(source);
+  function loadImage(source, maxSize) {
+    const size = maxSize || MAX_TEXTURE_SIZE;
+    const key = size + ":" + source;
+    let entry = imageSources.get(key);
     if (!entry) {
-      entry = { image: Images.Load(source, { maxSize: MAX_TEXTURE_SIZE }), source, refs: 0 };
-      imageSources.set(source, entry);
-      imageRefs.set(entry.image, entry);
+      const image = Images.Load(source, { maxSize: size });
+      const existing = imageRefs.get(image);
+      if (existing) {
+        existing.refs++;
+        return image;
+      }
+      entry = { image, key, refs: 0 };
+      imageSources.set(key, entry);
+      imageRefs.set(image, entry);
     }
     entry.refs++;
     return entry.image;
@@ -429,7 +438,7 @@ module.exports = plugin.defineWindow(function (ctx) {
     if (entry) {
       entry.refs--;
       if (entry.refs > 0) { return; }
-      imageSources.delete(entry.source);
+      imageSources.delete(entry.key);
     }
     imageRefs.delete(texture);
     Images.Release(texture);
@@ -712,7 +721,7 @@ module.exports = plugin.defineWindow(function (ctx) {
           if (disposed || thumbMap.get(job.key) !== job.entry) { return; }
           thumbMap.set(
             job.key,
-            res && res.dataUrl ? { status: "ready", imageId: loadImage(res.dataUrl) } : { status: "error" },
+            res && res.dataUrl ? { status: "ready", imageId: loadImage(res.dataUrl, THUMB_TEXTURE_SIZE) } : { status: "error" },
           );
         } catch {
           if (!disposed && thumbMap.get(job.key) === job.entry) { thumbMap.set(job.key, { status: "error" }); }
@@ -730,7 +739,9 @@ module.exports = plugin.defineWindow(function (ctx) {
     const existing = thumbMap.get(key);
     if (existing) { return existing; }
     if (choice.kind && !choice.poster && !choice.image) { return { status: "placeholder" }; }
-    const entry = choice.image ? { status: "ready", imageId: loadImage(choice.image) } : { status: "loading" };
+    const entry = choice.image
+      ? { status: "ready", imageId: loadImage(choice.image, THUMB_TEXTURE_SIZE) }
+      : { status: "loading" };
     thumbMap.set(key, entry);
     if (!choice.image) {
       thumbQueue.push({ key, choice, entry });
