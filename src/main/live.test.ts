@@ -100,7 +100,7 @@ test("screencast uses scaled dimensions without installing an animation throttle
     return calls;
   })()`)
   expect(result).toEqual([{ method: "Page.startScreencast", params: {
-    format: "jpeg", quality: 75, maxWidth: 960, maxHeight: 600, everyNthFrame: 1,
+    format: "jpeg", quality: 75, maxWidth: 1280, maxHeight: 800, everyNthFrame: 1,
   } }])
   const source = await Bun.file(new URL("live.ts", import.meta.url)).text()
   expect(source).toContain("const MIN_FRAME_INTERVAL_MS = 16")

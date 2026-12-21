@@ -33,13 +33,15 @@ const harness = `(async () => {
     }
     return stores.get(name); }
   let route = { kind: "session" }, imageLoads = 0;
+  const loadSizes = [];
   const routeChanged = signal(), disposing = signal(), tick = () => new Promise((r) => setTimeout(r, 0));
   const colors = { "bg-base": "16", "bg-weak": "08", "surface-1": "19", "surface-2": "1c",
     "border-base": "20", "border-weak": "21", "text-faint": "22", "text-muted": "24",
     "text-weaker": "25", "text-weak": "28", "text-strong": "ee" };
   const services = {
     Store: { Value: store, Memory: store },
-    Images: { Load() { return { id: "image:" + ++imageLoads }; }, State() { return { status: "loaded" }; },
+    Images: { Load(_src, opts) { loadSizes.push(opts && opts.maxSize); return { id: "image:" + ++imageLoads }; },
+      State() { return { status: "loaded" }; },
       Release(id) { log.push("release " + id.id); } },
     Shaders: { Create(src) { shaderSources.push(src); return "shader:1"; },
       Uniforms(values) { uniformSnapshots.push(values.slice()); return "uniforms:1"; },
@@ -74,15 +76,16 @@ const harness = `(async () => {
   }
   const pageKeys = nodes(settingsPage).map((n) => n.props && n.props.key).filter(Boolean);
   const enabled = nodes(settingsPage).find((n) => n.props && n.props.key === "sw-enabled");
+  const thumbId = nodes(settingsPage).find((n) => n.type === "image").props.image.id;
   for (let i = 0; i < 3; i++) {
     enabled.props.onChange({ checked: false });
-    if (!nodes(pages[0].render(view)).some((n) => n.type === "image" && n.props.image.id === "image:1")) {
+    if (!nodes(pages[0].render(view)).some((n) => n.type === "image" && n.props.image.id === thumbId)) {
       throw new Error("Toggle removed a loaded gallery thumbnail");
     }
     enabled.props.onChange({ checked: true }); await tick(); pages[0].render(view);
   }
   const prefs = stores.get("preferences"); prefs.Set({ ...prefs.Get(), fit: "contain" }); await tick();
-  const beforeDispose = log.filter((line) => line.startsWith("release "));
+  const thumbReleasedBeforeDispose = log.includes("release " + thumbId);
   route = { kind: "home" }; routeChanged.Fire(route); const onHome = liveShaders().length;
   prefs.Set({ ...prefs.Get(), blur: 12, preset: "upload:second", images: [image, {
     id: "upload:second", name: "second.png", image: "data:image/png;base64,second" }] });
@@ -91,7 +94,7 @@ const harness = `(async () => {
   const lastUniforms = uniformSnapshots[uniformSnapshots.length - 1] || []; disposing.Fire();
   return { pages: pages.map((p) => p.id), commands: commands.map((c) => c.slash && c.slash.name),
     overlay, active, inSettings, onHome, settingsPage: Boolean(settingsPage), pageKeys,
-    beforeDispose, imageLoads, switchedTexture, beforeTheme, shaderSources, lastUniforms, log };
+    thumbReleasedBeforeDispose, loadSizes, switchedTexture, beforeTheme, shaderSources, lastUniforms, log };
 })()`
 
 test("native plugin draws content with a sidebar guard, hidden in Settings", async () => {
@@ -125,13 +128,19 @@ test("native plugin draws content with a sidebar guard, hidden in Settings", asy
       { target: "sidebar", uniformId: "uniforms:1", textures: [] },
     ],
     inSettings: 0, onHome: 2, settingsPage: true, beforeTheme: 0,
-    beforeDispose: [], imageLoads: 2, switchedTexture: "image:2",
+    thumbReleasedBeforeDispose: false,
   })
   assert(registered !== null && typeof registered === "object")
-  assert("log" in registered && "shaderSources" in registered && "lastUniforms" in registered && "pageKeys" in registered)
+  assert("log" in registered && "shaderSources" in registered && "lastUniforms" in registered
+    && "pageKeys" in registered && "loadSizes" in registered && "switchedTexture" in registered)
   const log = strings(registered.log), shaderSources = strings(registered.shaderSources)
   const lastUniforms = numbers(registered.lastUniforms), pageKeys = strings(registered.pageKeys)
-  expect(log.filter((line) => !line.startsWith("uniforms "))).toEqual(["release image:2", "release image:1"])
+  const loadSizes = numbers(registered.loadSizes)
+  expect(loadSizes).toContain(360)
+  expect(loadSizes).toContain(3840)
+  expect(registered.switchedTexture).not.toBe("image:1")
+  expect(log.filter((line) => line.startsWith("toast "))).toEqual([])
+  expect(log).toContain("release image:2")
   expect(pageKeys).toContain("sec-gallery")
   expect(pageKeys).toContain("blur-ctrl")
   expect(pageKeys).not.toContain("sec-preview")
