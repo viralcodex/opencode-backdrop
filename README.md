@@ -34,8 +34,8 @@ Use `/wallpaper` in chat to switch wallpapers or turn them off. Slideshow follow
 - Uploads support PNG, JPEG, WebP, GIF and APNG. Add videos and HTML through the folder.
 - Images and HTML must be non-empty and at most 8 MiB. Videos allow 256 MiB and loop muted.
 - Static images load into the shader. Live wallpapers stream from a hidden browser at about 60 fps.
-  Use Chrome, Chromium, Edge or Brave, or set `OPENCODE_WALLPAPER_BROWSER` for another Chromium browser;
-  otherwise the plugin uses a `.poster.*` image or the first frame.
+  Use Chrome, Chromium, Edge or Brave, or set `OPENCODE_WALLPAPER_BROWSER` for another Chromium browser; otherwise the plugin uses a `.poster.*` image or the first frame.
+  
 - HTML has no network access or external assets. Use only trusted, self-contained wallpapers.
 - Streaming pauses when the window is hidden. The browser quits a minute after the last live wallpaper stops.
 

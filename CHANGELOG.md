@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0
+
+- Migrate from the legacy Electron Desktop GUI bundle to a native OpenCode (Rune) plugin (`plugin.toml`, contract 1.22, requiring OpenCode 2.6.4 or later). Older Electron users stay on `#v0.4.0`.
+- Render static and live wallpapers through a `"content"` WGSL shader driven by theme uniforms (`bg-base`, `surface-1`, `text-strong`) instead of sampled gutter pixels, eliminating scroll flickers, text-masking artifacts, and washed-out home tinting.
+- Keep the sidebar plain with an exact `bg-base` cutoff and a `"sidebar"` guard shader so hovered rows and AMOLED sidebars never mask or brighten.
+- Brighten the Home/Draft `opencode` wordmark over dark wallpapers using continuous stroke-span checks that leave `1px` borders, `18x18pt` project icons, and `surface-1` composer cards untouched.
+- Stream live HTML, MP4, WebM, and animated GIF/APNG/WebP wallpapers from a loopback helper at up to 60 fps (`16ms` pacing with 1-frame-pipelined screencast acknowledgements), blocking external document navigation via CDP `Fetch.enable`.
+- Drop the legacy Electron renderer, browser/storage harnesses, `vite`, `solid-js`, `playwright-core`, and `effect`, cutting source lines by 64% and the helper bundle from 114 KB to 36.7 KB.
+- Reject files or directories swapped for escaping symlinks during folder scans and extend ESLint coverage to `src/init.js`, `src/app.js`, `src/main/helper.ts`, and `src/main/live.ts`.
+
 ## 0.4.0
 
 - Keep the rest of the upload gallery when one stored upload is corrupt. Existing uploads are never trimmed on upgrade; the 32-upload / 32 MiB limit applies only to new uploads.
