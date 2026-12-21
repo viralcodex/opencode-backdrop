@@ -1,18 +1,14 @@
 # Changelog
 
-## 0.5.2
-
-- Fix "Show more" crashing the Settings page and failing to load SVG thumbnails: downscale raster thumbnails to 360px JPEG on macOS (`/usr/bin/sips`) and rewrite SVG thumbnail `width`/`height` (including `viewBox`-only SVGs) to fit within 360px on all platforms.
-- Key the image refcount map by short wallpaper IDs instead of full base64 `data:` URLs, recover automatically if the host image cache evicts a thumbnail handle, and release all gallery thumbnail GPU textures when leaving Settings.
-- Add a close (`x`) button to the gallery warning banner so catalog file errors can be dismissed until a new error appears.
-- Drop the duplicate stdin JSON-RPC `init` handshake by passing the initial folder via `argv[2]`, and deduplicate WGSL shader span helpers and Settings UI builders.
-
 ## 0.5.1
 
 - Add a Wallpaper blur slider (0 to 20px) under Settings > Wallpapers > Appearance, using a 17-tap Vogel disk Gaussian blur in the content shader with zero extra texture taps when blur is 0 or on opaque UI pixels.
-- Keep the `/wallpaper` picker dialog open when selecting a wallpaper or toggling wallpapers on/off so you can preview choices without reopening it (`Escape` or **Wallpaper settings** still closes it), and open the picker directly on Enter from a partial `/wal` slash match instead of autocompleting `/wallpaper `.
-- Cap Settings gallery thumbnails at `maxSize: 360` instead of `3840` so scrolling the gallery no longer thrashes Rune's GPU image residency cache or flashes blank tiles.
+- Keep the `/wallpaper` picker dialog open when selecting a wallpaper or toggling wallpapers on/off (`Escape` or **Wallpaper settings** still closes it), and open the picker directly on Enter from a partial `/wal` slash match instead of autocompleting `/wallpaper `.
 - Raise live HTML and video wallpaper streaming from 960px to 1280px (720p).
+- Downscale all gallery thumbnails to 360px (macOS `/usr/bin/sips` JPEG for rasters, `width`/`height` rewrite for SVGs including `viewBox`-only SVGs, and `maxSize: 360` on all platforms), key refcounts by short IDs instead of base64 strings, recover evicted handles automatically, and release gallery thumbnail GPU textures when leaving Settings.
+- Paginate the expanded Settings gallery at 11 wallpapers + `+ Add image` per page (`←` / `1 / N` / `→` / `Show less`) and prune off-page handles before loading the active page, keeping live handles capped at 12 so large folders never trigger host image eviction.
+- Add a close (`x`) button to the gallery warning banner so catalog file errors can be dismissed until a new error appears.
+- Drop the duplicate stdin JSON-RPC `init` handshake in favor of `argv[2]`, and deduplicate WGSL shader span helpers and Settings UI builders.
 
 ## 0.5.0
 

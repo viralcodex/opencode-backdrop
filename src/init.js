@@ -8,6 +8,7 @@ const SLIDESHOW_MAX = 86400;
 const MAX_UPLOADED_IMAGES = 32;
 const MAX_TOTAL_UPLOADED_BYTES = 32 * 1024 * 1024;
 const COLLAPSED_TILE_LIMIT = 5;
+const EXPANDED_PAGE_LIMIT = 11; // 4 rows of 3 tiles minus the "+" upload tile; stays well under host image handle cap.
 const SLIDER_TRACK_W = 160;
 const SLIDER_THUMB_W = 14;
 const MAX_TEXTURE_SIZE = 3840;
@@ -739,8 +740,11 @@ module.exports = plugin.defineWindow(function (ctx) {
     thumbMap.clear();
   }
 
-  function pruneThumbnails() {
-    const valid = new Set(getAllWallpapers().map(thumbKey));
+  function pruneThumbnails(items) {
+    const valid = new Set((items || getAllWallpapers()).map(thumbKey));
+    for (let i = thumbQueue.length - 1; i >= 0; i--) {
+      if (!valid.has(thumbQueue[i].key)) { thumbQueue.splice(i, 1); }
+    }
     for (const [key, entry] of thumbMap) {
       if (!valid.has(key)) {
         if (entry.imageId) { releaseTexture(entry.imageId); }
@@ -750,7 +754,7 @@ module.exports = plugin.defineWindow(function (ctx) {
   }
 
   // --- Settings actions & reactive wiring ---
-  let galleryFilter = "all", galleryExpanded = false;
+  let galleryFilter = "all", galleryExpanded = false, galleryPage = 0;
   const busyActions = new Set();
   let durationInvalid = false;
   let dismissedCatalogError = "";
@@ -1083,6 +1087,7 @@ module.exports = plugin.defineWindow(function (ctx) {
   function setGalleryFilter(value) {
     galleryFilter = value;
     galleryExpanded = false;
+    galleryPage = 0;
     redraw.Fire();
   }
 
@@ -1098,10 +1103,35 @@ module.exports = plugin.defineWindow(function (ctx) {
       align: "start", justify: "between" });
   }
 
+  function galleryFooter(filteredCount, pageCount) {
+    if (!galleryExpanded && filteredCount <= COLLAPSED_TILE_LIMIT) { return null; }
+    const controls = [];
+    if (galleryExpanded && pageCount > 1) {
+      controls.push(
+        button("btn-page-prev", "←", () => { galleryPage--; redraw.Fire(); },
+          { variant: "ghost", size: "small", disabled: galleryPage <= 0 }),
+        ui.text((galleryPage + 1) + " / " + pageCount, { size: 12, color: "text-weak", tabular: true }),
+        button("btn-page-next", "→", () => { galleryPage++; redraw.Fire(); },
+          { variant: "ghost", size: "small", disabled: galleryPage >= pageCount - 1 }),
+      );
+    }
+    controls.push(button("btn-toggle-expand", t(galleryExpanded ? "gallery.showLess" : "gallery.showMore"), () => {
+      galleryExpanded = !galleryExpanded;
+      galleryPage = 0;
+      redraw.Fire();
+    }, { variant: "ghost", size: "small" }));
+    return ui.row({ w: "full", align: "center", justify: "center", gap: 8, pt: 4 }, controls);
+  }
+
   function renderGallery(prefs, cat, all) {
     const selected = getSelectedChoice();
     const filtered = galleryFilter === "all" ? all : all.filter((item) => isLiveChoice(item) === (galleryFilter === "live"));
-    const visible = galleryExpanded ? filtered : filtered.slice(0, COLLAPSED_TILE_LIMIT);
+    const pageCount = Math.max(1, Math.ceil(filtered.length / EXPANDED_PAGE_LIMIT));
+    galleryPage = clamp(galleryPage, 0, pageCount - 1);
+    const start = galleryPage * EXPANDED_PAGE_LIMIT;
+    const visible = galleryExpanded ? filtered.slice(start, start + EXPANDED_PAGE_LIMIT) : filtered.slice(0, COLLAPSED_TILE_LIMIT);
+    // Release off-page thumbnail handles before allocating new ones so host image caches never evict visible tiles.
+    pruneThumbnails(visible);
     const tiles = visible.map((item) => galleryTile(item, selected ? selected.id : prefs.preset)).concat([uploadTile()]);
     return ui.col({ key: "sec-gallery", w: "full", fill: "surface-1", border: "border-weak", radius: 10, pad: 16, gap: 12 }, [
       row([
@@ -1114,13 +1144,7 @@ module.exports = plugin.defineWindow(function (ctx) {
       galleryError(cat.error),
       ui.box({ key: "gallery-grid", w: "full", cols: 3, gap: 10 }, tiles),
       !filtered.length ? ui.text(t("gallery.empty"), { size: 12, color: "text-weak" }) : null,
-      galleryExpanded || filtered.length > COLLAPSED_TILE_LIMIT
-        ? ui.row({ w: "full", justify: "center", pt: 4 }, [
-            button("btn-toggle-expand", t(galleryExpanded ? "gallery.showLess" : "gallery.showMore"), () => {
-              galleryExpanded = !galleryExpanded;
-              redraw.Fire();
-            }, { variant: "ghost", size: "small" }),
-          ]) : null,
+      galleryFooter(filtered.length, pageCount),
     ]);
   }
 
