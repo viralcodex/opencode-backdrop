@@ -5,7 +5,7 @@ import { createTypeScriptImportResolver } from "eslint-import-resolver-typescrip
 import importX from "eslint-plugin-import-x"
 import tseslint from "typescript-eslint"
 
-const tsFiles = ["index.ts", "src/**/*.ts", "script/**/*.ts", "rune/*.ts"]
+const tsFiles = ["index.ts", "src/**/*.ts", "script/**/*.ts"]
 const noDefiniteAssignment = [
   { selector: "VariableDeclarator[definite=true]",
     message: "Initialize the value or narrow undefined instead of using a definite-assignment assertion." },
@@ -16,7 +16,7 @@ const noDefiniteAssignment = [
 export default tseslint.config(
   { ignores: ["dist/**", "node_modules/**", "showcase/**"] },
   {
-    files: ["rune/*.js"], ...js.configs.recommended,
+    files: ["src/*.js"], ...js.configs.recommended,
     languageOptions: { globals: {
       require: "readonly", module: "readonly", task: "readonly", setTimeout: "readonly", clearTimeout: "readonly",
       __WALLPAPER_HELPER_BASE64__: "readonly",

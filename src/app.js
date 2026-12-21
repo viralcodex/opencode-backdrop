@@ -1,6 +1,6 @@
 const plugin = require("@opencode/plugin");
 
-// Injected by script/build-rune.ts.
+// Injected by script/build.ts.
 const HELPER_BASE64 = __WALLPAPER_HELPER_BASE64__;
 
 function initialConfiguredFolder(options) {

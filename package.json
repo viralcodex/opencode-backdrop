@@ -18,28 +18,28 @@
   "exports": {
     ".": "./index.ts",
     "./server": "./index.ts",
-    "./gui-experimental": "./dist/rune/plugin.toml"
+    "./gui-experimental": "./dist/plugin.toml"
   },
   "files": [
     "index.ts",
-    "dist/rune/plugin.toml",
-    "dist/rune/*.js",
-    "dist/rune/locales",
-    "dist/rune/icons",
+    "dist/plugin.toml",
+    "dist/*.js",
+    "dist/locales",
+    "dist/icons",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {
-    "build:rune": "bun script/build-rune.ts",
-    "install:rune": "bun script/install-rune.ts",
-    "check": "bun run typecheck && bun run lint && bun run build:rune && bun run test && bun run test:rune && bun run test:node && bun run check:package",
+    "build": "bun script/build.ts",
+    "install:plugin": "bun script/install.ts",
+    "check": "bun run typecheck && bun run lint && bun run build && bun run test && bun run test:plugin && bun run test:node && bun run check:package",
     "check:package": "bun script/check-package.ts",
     "lint": "eslint --max-warnings=0 .",
     "prepack": "bun run check",
     "typecheck": "tsc --noEmit",
     "test": "bun test src",
-    "test:rune": "bun test script/rune-paths.test.ts script/rune-plugin.test.ts rune/live.test.ts",
+    "test:plugin": "bun test script/plugin-paths.test.ts script/plugin.test.ts",
     "test:node": "bun script/check-catalog-node.ts"
   },
   "peerDependencies": {

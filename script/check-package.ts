@@ -27,18 +27,18 @@ const files = packed["files"].map((file: unknown) => {
   return file["path"]
 }).sort()
 const nativeFiles = await Array.fromAsync(new Bun.Glob("**/*.{js,toml,json,svg}").scan({
-  cwd: fileURLToPath(new URL("../dist/rune", import.meta.url)), onlyFiles: true,
+  cwd: fileURLToPath(new URL("../dist", import.meta.url)), onlyFiles: true,
 }))
 const expectedFiles = [
   "LICENSE", "README.md", "CHANGELOG.md", "package.json",
-  ...nativeFiles.map((file) => `dist/rune/${file}`),
-  ...new Set(Object.values(manifest.exports).filter((file) => !file.startsWith("./dist/rune/"))
+  ...nativeFiles.map((file) => `dist/${file}`),
+  ...new Set(Object.values(manifest.exports).filter((file) => !file.startsWith("./dist/"))
     .map((file) => file.replace(/^\.\//, ""))),
 ].sort()
 assert.deepEqual(files, expectedFiles, "Unexpected package contents. Keep local images, tests and build tools out.")
 assert(packed["unpackedSize"] < 512 * 1024, "Package exceeds the 512 KiB release budget")
-assert.equal(manifest.exports["./gui-experimental"], "./dist/rune/plugin.toml")
-const nativeManifest: unknown = Bun.TOML.parse(await Bun.file(new URL("../dist/rune/plugin.toml", import.meta.url)).text())
+assert.equal(manifest.exports["./gui-experimental"], "./dist/plugin.toml")
+const nativeManifest: unknown = Bun.TOML.parse(await Bun.file(new URL("../dist/plugin.toml", import.meta.url)).text())
 record(nativeManifest)
 assert.equal(nativeManifest["id"], "wallpaper")
 assert(Array.isArray(nativeManifest["capabilities"]) &&
@@ -50,7 +50,7 @@ for (const entry of [nativeManifest["entry"], nativeManifest["app"]]) {
   assert(nativeFiles.includes(entry), `Missing native plugin entry: ${entry}`)
 }
 for (const file of nativeFiles.filter((file) => file.endsWith(".js"))) {
-  const source = await Bun.file(new URL(`../dist/rune/${file}`, import.meta.url)).text()
+  const source = await Bun.file(new URL(`../dist/${file}`, import.meta.url)).text()
   new Script(source, { filename: file })
   function visit(node: ts.Node): void {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "require") {

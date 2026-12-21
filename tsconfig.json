@@ -20,5 +20,5 @@
     "allowUnreachableCode": false,
     "lib": ["ESNext"]
   },
-  "include": ["index.ts", "src", "script", "rune/*.ts"]
+  "include": ["index.ts", "src", "script"]
 }

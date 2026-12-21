@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { runePluginsDir } from "./rune-paths"
+import { runePluginsDir } from "./plugin-paths"
 
 const cases: [string, NodeJS.Platform, string, NodeJS.ProcessEnv, string][] = [
   ["stable macOS profile", "darwin", "/Users/test", {},

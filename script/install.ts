@@ -1,7 +1,7 @@
 import { cp, lstat, mkdir, readlink, symlink } from "node:fs/promises"
 import path from "node:path"
-import { buildRunePlugin } from "./build-rune"
-import { runePluginsDir } from "./rune-paths"
+import { buildPlugin } from "./build"
+import { runePluginsDir } from "./plugin-paths"
 
 async function existing(target: string): Promise<Awaited<ReturnType<typeof lstat>> | undefined> {
   try {
@@ -20,7 +20,7 @@ async function install(): Promise<void> {
   if (dirIndex !== -1 && (!customDir || !path.isAbsolute(customDir))) {
     throw new Error("--plugins-dir requires an absolute plugins directory")
   }
-  const builtDir = await buildRunePlugin(), pluginsDir = customDir ?? runePluginsDir(),
+  const builtDir = await buildPlugin(), pluginsDir = customDir ?? runePluginsDir(),
     destination = path.join(pluginsDir, "wallpaper")
   await mkdir(pluginsDir, { recursive: true })
   const info = await existing(destination)

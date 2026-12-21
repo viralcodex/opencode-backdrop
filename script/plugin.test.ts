@@ -10,7 +10,7 @@ const strings = (value: unknown): string[] => list(value, (item): item is string
 const numbers = (value: unknown): number[] => list(value, (item): item is number => typeof item === "number")
 
 test("native manifest declares the helper's and shader's privileged capabilities", async () => {
-  const manifest: unknown = Bun.TOML.parse(await Bun.file(new URL("../rune/plugin.toml", import.meta.url)).text())
+  const manifest: unknown = Bun.TOML.parse(await Bun.file(new URL("../src/plugin.toml", import.meta.url)).text())
   assert(manifest !== null && typeof manifest === "object" && "capabilities" in manifest)
   expect(strings(manifest.capabilities)).toEqual(["process", "network", "shaders"])
   expect(manifest).toMatchObject({ contract: "1.22", entry: "init.js", app: "app.js" })
@@ -112,7 +112,7 @@ test("native plugin draws content with a sidebar guard, hidden in Settings", asy
     module: { exports: undefined },
     task: { spawn: schedule, defer: schedule, delay() { return 0 }, cancel() {} }, setTimeout, clearTimeout,
   })
-  new Script(await Bun.file(new URL("../rune/init.js", import.meta.url)).text(), { filename: "rune/init.js" })
+  new Script(await Bun.file(new URL("../src/init.js", import.meta.url)).text(), { filename: "src/init.js" })
     .runInContext(context)
   const pending: unknown = new Script(harness, { filename: "harness.js" }).runInContext(context)
   const registered: unknown = await pending

@@ -1,11 +1,9 @@
 node_modules/
 dist/*
-!dist/rune/
-dist/rune/*
-!dist/rune/plugin.toml
-!dist/rune/*.js
-!dist/rune/locales/
-!dist/rune/icons/
+!dist/plugin.toml
+!dist/*.js
+!dist/locales/
+!dist/icons/
 .turbo/
 *.tsbuildinfo
 *.tgz

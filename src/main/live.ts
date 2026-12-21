@@ -6,7 +6,7 @@ import type { IncomingMessage } from "node:http"
 import { Readable, Writable, type Duplex } from "node:stream"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { WallpaperError } from "../src/shared/wallpaper-error"
+import { WallpaperError } from "../shared/wallpaper-error"
 
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 const SESSION_IDLE_MS = 15_000
