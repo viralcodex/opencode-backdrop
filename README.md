@@ -6,8 +6,8 @@ Local wallpapers for OpenCode Desktop (Rune and Electron)
 ## Install
 Add to your opencode rune plugins:
 
-```
-opencode plugin add 'github:viralcodex/opencode-backdrop#v0.5.0'
+```sh
+opencode plugin add 'github:viralcodex/opencode-backdrop#v0.5.1'
 ```
 
 or
@@ -33,16 +33,16 @@ ALl u guys still gotta use `opencode plugin add 'github:viralcodex/opencode-back
 
 ## Use
 
-Open **Settings > Wallpapers**, choose a folder or upload an image, then adjust tint, brightness and fit.
+Open **Settings > Wallpapers**, choose a folder or upload an image, then adjust tint, brightness, blur (0–20px), and fit.
 
-Use `/wallpaper` in chat to switch wallpapers or turn them off. Slideshow follows gallery order with an optional fade and a display time of 5–86400 seconds, defaulting to 60.
+Use `/wallpaper` in chat to switch wallpapers or turn them off. Pressing Enter on a partial `/wal` match opens the picker directly, and it stays open while you preview choices or toggle on/off (`Escape` closes it). Slideshow follows gallery order with an optional fade and a display time of 5–86400 seconds, defaulting to 60.
 
 - Folders support PNG, JPEG, WebP, SVG, GIF, APNG, MP4, WebM and self-contained HTML, including subfolders.
 - Uploads support PNG, JPEG, WebP, GIF and APNG. Add videos and HTML through the folder.
 - Images and HTML must be non-empty and at most 8 MiB. Videos allow 256 MiB and loop muted.
-- Static images load into the shader. Live wallpapers stream from a hidden browser at about 60 fps.
+- Static images load into the shader; gallery thumbnails are downscaled to 360px, paginated when expanded, and freed when leaving Settings.
+- Live wallpapers stream from a hidden browser at up to 720p and ~60 fps.
   Use Chrome, Chromium, Edge or Brave, or set `OPENCODE_WALLPAPER_BROWSER` for another Chromium browser; otherwise the plugin uses a `.poster.*` image or the first frame.
-  
 - HTML has no network access or external assets. Use only trusted, self-contained wallpapers.
 - Streaming pauses when the window is hidden. The browser quits a minute after the last live wallpaper stops.
 
