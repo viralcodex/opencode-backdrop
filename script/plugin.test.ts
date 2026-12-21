@@ -75,13 +75,13 @@ const harness = `(async () => {
   const sessionUniforms = uniformSnapshots[uniformSnapshots.length - 1] || [];
   const overlaySlot = slots.find((s) => s.at === "window.overlay");
   sideWidth = 500; overlaySlot.render(view, { width: 1200, height: 800 }); await tick();
-  const resizedClip = (uniformSnapshots[uniformSnapshots.length - 1] || [])[16];
+  const resizedClip = (uniformSnapshots[uniformSnapshots.length - 1] || []).slice(16, 18);
   regionOpen = false; overlaySlot.render(view, { width: 1200, height: 800 }); await tick();
-  const closedClip = (uniformSnapshots[uniformSnapshots.length - 1] || [])[16];
+  const closedClip = (uniformSnapshots[uniformSnapshots.length - 1] || []).slice(16, 18);
   regionOpen = true; narrow = true; overlaySlot.render(view, { width: 1200, height: 800 }); await tick();
-  const narrowClip = (uniformSnapshots[uniformSnapshots.length - 1] || [])[16];
+  const narrowClip = (uniformSnapshots[uniformSnapshots.length - 1] || []).slice(16, 18);
   narrow = false; route = { kind: "draft" }; routeChanged.Fire(route); await tick();
-  const draftClip = (uniformSnapshots[uniformSnapshots.length - 1] || [])[16];
+  const draftClip = (uniformSnapshots[uniformSnapshots.length - 1] || []).slice(16, 18);
   route = { kind: "settings" }; routeChanged.Fire(route);
   const settingsPage = pages[0].render(view), inSettings = liveShaders().length;
   function nodes(node) {
@@ -195,11 +195,14 @@ test("native plugin draws content with a sidebar guard, hidden in Settings", asy
   expect(shaderSources[0]).toContain("in_wordmark_block")
   expect(shaderSources[0]).toContain("sample_wall_blurred")
   expect(shaderSources[0]).toContain("touches_bg")
+  expect(shaderSources[0]).toContain("in_right_panel")
   expect(shaderSources[1]).toContain("rune_param(7u)")
   expect(shaderSources[1]).toContain("2.0 / 255.0")
-  expect(lastUniforms).toHaveLength(17)
-  expect(sessionUniforms[16]).toBe(432) // open right side panel clipped on session (420 + 12pt inset/gutter)
-  expect(registered).toMatchObject({ resizedClip: 512, closedClip: 0, narrowClip: 0, draftClip: 0 })
+  expect(lastUniforms).toHaveLength(21)
+  expect(sessionUniforms.slice(16, 18)).toEqual([432, 1]) // session clip (420 + 12pt inset/gutter) + regionOpen
+  expect(registered).toMatchObject({
+    resizedClip: [512, 1], closedClip: [512, 0], narrowClip: [0, 0], draftClip: [0, 0],
+  })
   const [keepLo, keepHi] = lastUniforms.slice(6, 8)
   assert(typeof keepLo === "number" && typeof keepHi === "number")
   expect(keepLo).toBeGreaterThan(0)
@@ -209,5 +212,6 @@ test("native plugin draws content with a sidebar guard, hidden in Settings", asy
   expect(lastUniforms.slice(11, 14)).toEqual([238 / 255, 238 / 255, 238 / 255]) // text-strong
   expect(lastUniforms[14]).toBe(1) // isHome
   expect(lastUniforms[15]).toBe(12) // blur
-  expect(lastUniforms[16]).toBe(0) // rightClip is 0 on home
+  expect(lastUniforms.slice(16, 18)).toEqual([0, 0]) // rightClip/regionOpen are 0 on home
+  expect(lastUniforms.slice(18, 21)).toEqual([8 / 255, 8 / 255, 8 / 255]) // bg-weak gutter color
 })

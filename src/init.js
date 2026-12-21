@@ -23,10 +23,11 @@ const DEFAULT_PREFS = Object.freeze({
   slideshow: false, duration: 60, transition: "fade",
 });
 
-// Uniform layout (17 floats, shared by WALLPAPER_SHADER and SIDEBAR_GUARD_SHADER):
+// Uniform layout (21 floats, shared by WALLPAPER_SHADER and SIDEBAR_GUARD_SHADER):
 // 0 tint (0..1), 1 brightness, 2 crossfade, 3..5 bg-base RGB, 6..7 keepLo/keepHi,
 // 8..10 surface-1 RGB, 11..13 text-strong RGB, 14 isHome (1 on home/draft, 0 on session),
-// 15 blur (0..20pt), 16 rightClip (open right side-panel width in logical pt, 0 when closed).
+// 15 blur (0..20pt), 16 rightClip (side-panel width + 12pt gutter pad on session, 0 elsewhere),
+// 17 regionOpen (1 when Layout.RegionOpen() is true, 0 otherwise), 18..20 bg-weak RGB (gutter color).
 // Colors come from theme uniforms rather than sampled gutter pixels so partial scroll repaints never flicker.
 const WALLPAPER_SHADER = `
 fn sample_wall(uv: vec2<f32>) -> vec4<f32> {
@@ -105,14 +106,33 @@ fn touches_bg(uv: vec2<f32>, bg: vec3<f32>) -> bool {
     || is_bg(uv + vec2<f32>(0.0, step.y), bg) || is_bg(uv - vec2<f32>(0.0, step.y), bg);
 }
 
+fn is_gutter(uv: vec2<f32>, bg_weak: vec3<f32>) -> bool {
+  let tex_px = uv * u_rune.pixel_size - u_rune.layer_offset;
+  if (tex_px.x < 0.0 || tex_px.y < 0.0 || tex_px.x > u_rune.layer_size.x || tex_px.y > u_rune.layer_size.y) {
+    return false;
+  }
+  let raw = rune_sample(uv);
+  return raw.a < 0.5 || distance(rune_to_srgb(raw).rgb, bg_weak) <= 0.012;
+}
+
+fn in_right_panel(uv: vec2<f32>, right_clip: f32) -> bool {
+  if (right_clip <= 0.5 || (1.0 - uv.x) * u_rune.size.x > right_clip) { return false; }
+  if (rune_param(17u) > 0.5) { return true; }
+  // Work around host Layout.RegionOpen() ignoring sharedSidePanel: verify the 8pt vertical gutter.
+  let bg_weak = vec3<f32>(rune_param(18u), rune_param(19u), rune_param(20u));
+  let gutter_u = 1.0 - right_clip / max(u_rune.size.x, 1.0);
+  let y1 = clamp(uv.y, 0.12, 0.88);
+  let y2 = select(y1 + 0.18, y1 - 0.18, y1 > 0.5);
+  return is_gutter(vec2<f32>(gutter_u, y1), bg_weak) && is_gutter(vec2<f32>(gutter_u, y2), bg_weak);
+}
+
 const AA_MAX_DELTA: f32 = 0.42; // Max channel delta from bg-base treated as an anti-aliased glyph/icon fringe.
 
 @fragment
 fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
   let raw = rune_sample(in.uv);
   // Keep transparent pixels and the right side panel (Context, Changes, Files, Browser, Terminal) plain.
-  let right_clip = rune_param(16u);
-  if (raw.a < 0.999 || (right_clip > 0.5 && (1.0 - in.uv.x) * u_rune.size.x <= right_clip)) { return raw; }
+  if (raw.a < 0.999 || in_right_panel(in.uv, rune_param(16u))) { return raw; }
   let src = rune_to_srgb(raw).rgb;
   let bg = vec3<f32>(rune_param(3u), rune_param(4u), rune_param(5u));
   let d = distance(src, bg);
@@ -459,20 +479,21 @@ module.exports = plugin.defineWindow(function (ctx) {
   const cancelTask = (timer) => { if (timer !== null) { task.cancel(timer); } };
   const withdraw = (contribution) => { if (contribution) { contribution.Withdraw(); } };
 
-  let sideClip = 0;
-  function sidePanelClip() {
-    if (routeKind() !== "session" || (Layout.Narrow && Layout.Narrow()) || !(Layout.RegionOpen && Layout.SideWidth && Layout.RegionOpen())) {
-      return 0;
-    }
-    const width = Layout.SideWidth();
-    return typeof width === "number" && Number.isFinite(width) && width > 0 ? width + SIDE_PANEL_CLIP_PAD : 0;
+  let sideClipKey = "0,0";
+  let themeBgWeak = [0, 0, 0];
+  function sidePanelState() {
+    if (routeKind() !== "session" || (Layout.Narrow && Layout.Narrow())) { return [0, 0]; }
+    const open = Layout.RegionOpen && Layout.RegionOpen() ? 1 : 0;
+    const width = Layout.SideWidth ? Layout.SideWidth() : 0;
+    const clip = typeof width === "number" && Number.isFinite(width) && width > 0 ? width + SIDE_PANEL_CLIP_PAD : 0;
+    return [clip, open];
   }
 
   function shaderUniforms() {
     const prefs = getPrefs();
     const isHome = ["home", "draft"].includes(routeKind()) ? 1 : 0;
     return [clamp(prefs.tint / 100, 0, 1), clamp(prefs.brightness / 100, 0.25, 1.5), clamp(fadeMix, 0, 1)]
-      .concat(themeBackground, [isHome, clamp(prefs.blur, 0, 20), sidePanelClip()]);
+      .concat(themeBackground, [isHome, clamp(prefs.blur, 0, 20)], sidePanelState(), themeBgWeak);
   }
 
   function withdrawShader() {
@@ -965,19 +986,21 @@ module.exports = plugin.defineWindow(function (ctx) {
       let shaderDirty = false;
       const base = parseHexColor(Theme.Resolve("bg-base"));
       if (base) {
+        const bgWeak = parseHexColor(Theme.Resolve("bg-weak")) || base;
         const surface1 = parseHexColor(Theme.Resolve("surface-1")) || base;
         const dark = base[0] + base[1] + base[2] < 1.5;
         const textStrong = parseHexColor(Theme.Resolve("text-strong")) || (dark ? [0.98, 0.98, 0.98] : [0.08, 0.08, 0.08]);
         // Exact bg-base cutoff keeps near-bg pixels (#161617/#171717 in photos, hover rows, and cards) opaque.
         const next = base.concat([0.0005, 0.0025], surface1, textStrong);
-        if (!themeBackground || themeBackground.join(",") !== next.join(",")) {
+        if (!themeBackground || themeBackground.join(",") !== next.join(",") || themeBgWeak.join(",") !== bgWeak.join(",")) {
           themeBackground = next;
+          themeBgWeak = bgWeak;
           shaderDirty = true;
         }
       }
-      const nextSideClip = sidePanelClip();
-      if (nextSideClip !== sideClip) {
-        sideClip = nextSideClip;
+      const nextSideKey = sidePanelState().join(",");
+      if (nextSideKey !== sideClipKey) {
+        sideClipKey = nextSideKey;
         shaderDirty = true;
       }
       if (shaderDirty) { task.defer(applyShader); }
