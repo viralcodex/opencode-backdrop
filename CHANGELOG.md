@@ -3,7 +3,7 @@
 ## 0.5.1
 
 - Add a Wallpaper blur slider (0 to 20px) under Settings > Wallpapers > Appearance, using a 17-tap Vogel disk Gaussian blur in the content shader with zero extra texture taps when blur is 0 or on opaque UI pixels.
-- Keep the `/wallpaper` picker dialog open when selecting a wallpaper or toggling wallpapers on/off so you can preview choices without reopening it (`Escape` or **Wallpaper settings** still closes it).
+- Keep the `/wallpaper` picker dialog open when selecting a wallpaper or toggling wallpapers on/off so you can preview choices without reopening it (`Escape` or **Wallpaper settings** still closes it), and open the picker directly on Enter from a partial `/wal` slash match instead of autocompleting `/wallpaper `.
 - Cap Settings gallery thumbnails at `maxSize: 360` instead of `3840` so scrolling the gallery no longer thrashes Rune's GPU image residency cache or flashes blank tiles.
 - Raise live HTML and video wallpaper streaming from 960px to 1280px (720p).
 

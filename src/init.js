@@ -1327,7 +1327,7 @@ module.exports = plugin.defineWindow(function (ctx) {
   ctx.AddCommand({
     id: "choose", title: t("picker.title"), description: t("picker.description"),
     keywords: "wallpaper background image backdrop",
-    slash: { name: "wallpaper", arguments: true },
+    slash: { name: "wallpaper" },
     run: async (input) => {
       const arg = String(input || "").trim();
       const lower = arg.toLowerCase();

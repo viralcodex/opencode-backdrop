@@ -99,7 +99,8 @@ const harness = `(async () => {
   pickerNodes.find((n) => n.props && n.props.key === "picker-toggle").props.onPress();
   const pickerClosedOnActions = dialogCloses;
   const lastUniforms = uniformSnapshots[uniformSnapshots.length - 1] || []; disposing.Fire();
-  return { pages: pages.map((p) => p.id), commands: commands.map((c) => c.slash && c.slash.name),
+  const slashArguments = Boolean(commands.find((c) => c.slash && c.slash.name === "wallpaper").slash.arguments);
+  return { pages: pages.map((p) => p.id), commands: commands.map((c) => c.slash && c.slash.name), slashArguments,
     overlay, active, inSettings, onHome, settingsPage: Boolean(settingsPage), pageKeys, pickerClosedOnActions,
     thumbReleasedBeforeDispose, loadSizes, switchedTexture, beforeTheme, shaderSources, lastUniforms, log };
 })()`
@@ -134,7 +135,7 @@ test("native plugin draws content with a sidebar guard, hidden in Settings", asy
       ] },
       { target: "sidebar", uniformId: "uniforms:1", textures: [] },
     ],
-    inSettings: 0, onHome: 2, settingsPage: true, beforeTheme: 0,
+    inSettings: 0, onHome: 2, settingsPage: true, beforeTheme: 0, slashArguments: false,
     thumbReleasedBeforeDispose: false, pickerClosedOnActions: 0,
   })
   assert(registered !== null && typeof registered === "object")
