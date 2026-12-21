@@ -4,6 +4,13 @@ Local wallpapers for OpenCode Desktop (Rune and Electron)
 <img alt="Wallpaper preview" src="https://github.com/user-attachments/assets/8d1626f2-7048-496c-8aa9-7745f19e1531" />
 
 ## Install
+Add to your opencode rune plugins:
+
+```
+opencode plugin add 'github:viralcodex/opencode-backdrop#v0.5.0'
+```
+
+or
 
 From this checkout with Bun 1.4.4, run:
 
