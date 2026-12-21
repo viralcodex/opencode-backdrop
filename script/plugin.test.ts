@@ -89,11 +89,19 @@ const harness = `(async () => {
   const prefs = stores.get("preferences"); prefs.Set({ ...prefs.Get(), fit: "contain" }); await tick();
   const thumbReleasedBeforeDispose = log.includes("release " + thumbId);
   const catalog = stores.get("catalog");
-  catalog.Set({ ...catalog.Get(), error: "big.jpg: image.sizeError" });
+  catalog.Set({ ...catalog.Get(), error: "big.jpg: image.sizeError", images: Array.from({ length: 14 }, (_, idx) => ({
+    id: "file:/w/" + idx + ".png", title: "w" + idx, version: "v1",
+  })) });
   const errNodes = nodes(pages[0].render(view));
   const errorShown = errNodes.some((n) => n.props && n.props.key === "sec-gallery-error");
   errNodes.find((n) => n.props && n.props.key === "btn-dismiss-error").props.onPress();
-  const errorAfterDismiss = nodes(pages[0].render(view)).some((n) => n.props && n.props.key === "sec-gallery-error");
+  errNodes.find((n) => n.props && n.props.key === "btn-toggle-expand").props.onPress();
+  const page1Nodes = nodes(pages[0].render(view));
+  const errorAfterDismiss = page1Nodes.some((n) => n.props && n.props.key === "sec-gallery-error");
+  const page1Tiles = page1Nodes.filter((n) => n.props && String(n.props.key).startsWith("tile-file:")).length;
+  page1Nodes.find((n) => n.props && n.props.key === "btn-page-next").props.onPress();
+  const page2Tiles = nodes(pages[0].render(view)).filter((n) => n.props && String(n.props.key).startsWith("tile-file:")).length;
+  catalog.Set({ ...catalog.Get(), images: [] });
   route = { kind: "home" }; routeChanged.Fire(route); const onHome = liveShaders().length;
   prefs.Set({ ...prefs.Get(), blur: 12, preset: "upload:second", images: [image, {
     id: "upload:second", name: "second.png", image: "data:image/png;base64,second" }] });
@@ -108,7 +116,7 @@ const harness = `(async () => {
   const slashArguments = Boolean(commands.find((c) => c.slash && c.slash.name === "wallpaper").slash.arguments);
   return { pages: pages.map((p) => p.id), commands: commands.map((c) => c.slash && c.slash.name), slashArguments,
     overlay, active, inSettings, onHome, settingsPage: Boolean(settingsPage), pageKeys, pickerClosedOnActions,
-    errorShown, errorAfterDismiss,
+    errorShown, errorAfterDismiss, page1Tiles, page2Tiles,
     thumbReleasedBeforeDispose, loadSizes, switchedTexture, beforeTheme, shaderSources, lastUniforms, log };
 })()`
 
@@ -144,6 +152,7 @@ test("native plugin draws content with a sidebar guard, hidden in Settings", asy
     ],
     inSettings: 0, onHome: 2, settingsPage: true, beforeTheme: 0, slashArguments: false,
     thumbReleasedBeforeDispose: false, pickerClosedOnActions: 0, errorShown: true, errorAfterDismiss: false,
+    page1Tiles: 11, page2Tiles: 3,
   })
   assert(registered !== null && typeof registered === "object")
   assert("log" in registered && "shaderSources" in registered && "lastUniforms" in registered
