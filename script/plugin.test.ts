@@ -88,6 +88,12 @@ const harness = `(async () => {
   }
   const prefs = stores.get("preferences"); prefs.Set({ ...prefs.Get(), fit: "contain" }); await tick();
   const thumbReleasedBeforeDispose = log.includes("release " + thumbId);
+  const catalog = stores.get("catalog");
+  catalog.Set({ ...catalog.Get(), error: "big.jpg: image.sizeError" });
+  const errNodes = nodes(pages[0].render(view));
+  const errorShown = errNodes.some((n) => n.props && n.props.key === "sec-gallery-error");
+  errNodes.find((n) => n.props && n.props.key === "btn-dismiss-error").props.onPress();
+  const errorAfterDismiss = nodes(pages[0].render(view)).some((n) => n.props && n.props.key === "sec-gallery-error");
   route = { kind: "home" }; routeChanged.Fire(route); const onHome = liveShaders().length;
   prefs.Set({ ...prefs.Get(), blur: 12, preset: "upload:second", images: [image, {
     id: "upload:second", name: "second.png", image: "data:image/png;base64,second" }] });
@@ -102,6 +108,7 @@ const harness = `(async () => {
   const slashArguments = Boolean(commands.find((c) => c.slash && c.slash.name === "wallpaper").slash.arguments);
   return { pages: pages.map((p) => p.id), commands: commands.map((c) => c.slash && c.slash.name), slashArguments,
     overlay, active, inSettings, onHome, settingsPage: Boolean(settingsPage), pageKeys, pickerClosedOnActions,
+    errorShown, errorAfterDismiss,
     thumbReleasedBeforeDispose, loadSizes, switchedTexture, beforeTheme, shaderSources, lastUniforms, log };
 })()`
 
@@ -136,7 +143,7 @@ test("native plugin draws content with a sidebar guard, hidden in Settings", asy
       { target: "sidebar", uniformId: "uniforms:1", textures: [] },
     ],
     inSettings: 0, onHome: 2, settingsPage: true, beforeTheme: 0, slashArguments: false,
-    thumbReleasedBeforeDispose: false, pickerClosedOnActions: 0,
+    thumbReleasedBeforeDispose: false, pickerClosedOnActions: 0, errorShown: true, errorAfterDismiss: false,
   })
   assert(registered !== null && typeof registered === "object")
   assert("log" in registered && "shaderSources" in registered && "lastUniforms" in registered

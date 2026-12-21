@@ -1,8 +1,10 @@
+import { execFile } from "node:child_process"
 import { randomBytes, timingSafeEqual } from "node:crypto"
-import { open, stat, type FileHandle } from "node:fs/promises"
+import { mkdtemp, open, readFile, rm, stat, writeFile, type FileHandle } from "node:fs/promises"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+import { tmpdir } from "node:os"
 import path from "node:path"
-import { createInterface } from "node:readline"
+import { promisify } from "node:util"
 import { createCatalog, wallpaperFolder, wallpaperFolderLabel } from "./catalog"
 import { createWallpaperMediaServer, type WallpaperMediaServer } from "./media-server"
 import { animatedImage } from "../shared/image-codec"
@@ -10,7 +12,7 @@ import { isRasterUploadType, maxBytesForType, mediaTypeForPath } from "../shared
 import { errorMessage, WallpaperError, type WallpaperErrorCode } from "../shared/wallpaper-error"
 import { createLiveRenderer, type LiveSource } from "./live"
 
-type RpcRequest = { id?: string; method: string; params?: Record<string, unknown> }
+type RpcRequest = { method: string; params?: Record<string, unknown> }
 // Includes the base64 expansion of an 8 MiB animated image.
 const MAX_RPC_BODY_BYTES = 12 * 1024 * 1024
 const send = (payload: unknown): void => {
@@ -25,10 +27,9 @@ function parseRequest(raw: string): RpcRequest {
   if (!value || typeof value !== "object" || !("method" in value) || typeof value.method !== "string") {
     throw new WallpaperError("image.readError")
   }
-  const id = "id" in value && typeof value.id === "string" ? { id: value.id } : {}
   const params = "params" in value && typeof value.params === "object" && value.params !== null
     ? { params: Object.fromEntries(Object.entries(value.params)) } : {}
-  return { method: value.method, ...id, ...params }
+  return { method: value.method, ...params }
 }
 function constantTimeEquals(a: string, b: string): boolean {
   const left = Buffer.from(a, "utf8")
@@ -125,6 +126,68 @@ function logError(error: unknown): void {
   process.stderr.write(`${errorMessage(error)}${detail}${cause}\n`)
 }
 
+const execFileAsync = promisify(execFile)
+
+const svgDim = (tag: string, name: string): number =>
+  Number(new RegExp(`\\b${name}=["'](\\d+(?:\\.\\d+)?)(?:px)?["']`, "i").exec(tag)?.[1])
+
+function svgSize(tag: string): [number, number] {
+  const w = svgDim(tag, "width"), h = svgDim(tag, "height")
+  if (w > 0 && h > 0) {
+    return [w, h]
+  }
+  const vb = /\bviewBox=["'][\d.\s,-]+?(\d+(?:\.\d+)?)[\s,]+(\d+(?:\.\d+)?)\s*["']/i.exec(tag)
+  return [Number(vb?.[1]), Number(vb?.[2])]
+}
+
+function setSvgAttr(tag: string, name: string, value: number): string {
+  const re = new RegExp(`\\b${name}=["'][^"']*["']`, "i")
+  return re.test(tag) ? tag.replace(re, `${name}="${value}"`) : tag.replace(/<svg\b/i, `<svg ${name}="${value}"`)
+}
+
+function downscaleSvg(bytes: Buffer, maxSize: number): Buffer {
+  const source = bytes.toString("utf8")
+  const match = /<svg\b[^>]*>/i.exec(source)
+  if (!match) {
+    return bytes
+  }
+  const tag = match[0], [w, h] = svgSize(tag), longest = Math.max(w, h)
+  if (!(longest > maxSize && w > 0 && h > 0)) {
+    return bytes
+  }
+  const scale = maxSize / longest
+  let next = setSvgAttr(setSvgAttr(tag, "width", Math.max(1, Math.round(w * scale))),
+    "height", Math.max(1, Math.round(h * scale)))
+  if (!/\bviewBox=/i.test(tag)) {
+    next = next.replace(/<svg\b/i, `<svg viewBox="0 0 ${w} ${h}"`)
+  }
+  return Buffer.from(`${source.slice(0, match.index)}${next}${source.slice(match.index + tag.length)}`, "utf8")
+}
+
+async function downscaleThumbnail(bytes: Buffer, type: string, maxSize: number)
+  : Promise<{ bytes: Buffer; type: string }> {
+  if (maxSize <= 0) {
+    return { bytes, type }
+  }
+  if (type === "image/svg+xml") {
+    return { bytes: downscaleSvg(bytes, maxSize), type }
+  }
+  if (process.platform !== "darwin") {
+    return { bytes, type }
+  }
+  const dir = await mkdtemp(path.join(tmpdir(), "opencode-thumb-"))
+  const src = path.join(dir, "in"), dst = path.join(dir, "out.jpg")
+  try {
+    await writeFile(src, bytes)
+    await execFileAsync("/usr/bin/sips", ["-Z", String(maxSize), "-s", "format", "jpeg", "-s", "formatOptions", "75", src, "--out", dst])
+    return { bytes: await readFile(dst), type: "image/jpeg" }
+  } catch {
+    return { bytes, type }
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+  }
+}
+
 class Helper {
   configError = ""
   shuttingDown = false
@@ -177,8 +240,7 @@ class Helper {
   async handleRequest(request: RpcRequest): Promise<unknown> {
     const params = request.params ?? {}
     switch (request.method) {
-      case "init":
-      case "setFolder": { return this.changeFolder(request) }
+      case "setFolder": { return this.changeFolder(params) }
       case "refresh": {
         const ok = await this.enqueue(async () => {
           const refreshed = await this.catalog.refresh()
@@ -188,18 +250,25 @@ class Helper {
         return { ok, state: this.currentState() }
       }
       case "state": { return { state: this.currentState() } }
-      case "readImage": {
-        return { dataUrl: await this.catalog.read({ id: text(params, "id"), version: text(params, "version") }) }
-      }
+      case "readImage": { return this.readImage(params) }
       case "liveStart": { return this.startLive(params) }
       case "readLocalFile": { return readLocalUploadFile(text(params, "path")) }
       default: { throw new WallpaperError("image.readError", { detail: `Unknown method: ${request.method}` }) }
     }
   }
-  async changeFolder(request: RpcRequest): Promise<unknown> {
-    const folder = text(request.params ?? {}, "folder")
-    const raw = request.method === "init" ? folder.trim() || undefined : folder
-    const ok = await this.enqueue(() => this.applyFolder(raw, request.method === "setFolder" && !!folder))
+  async readImage(params: Record<string, unknown>): Promise<{ dataUrl: string }> {
+    const req = { id: text(params, "id"), version: text(params, "version") }
+    const maxSize = typeof params["maxSize"] === "number" ? Math.round(params["maxSize"]) : 0
+    if (maxSize > 0) {
+      const raw = await this.catalog.readBytes(req)
+      const scaled = await downscaleThumbnail(raw.bytes, raw.type, maxSize)
+      return { dataUrl: `data:${scaled.type};base64,${scaled.bytes.toString("base64")}` }
+    }
+    return { dataUrl: await this.catalog.read(req) }
+  }
+  async changeFolder(params: Record<string, unknown>): Promise<unknown> {
+    const folder = text(params, "folder")
+    const ok = await this.enqueue(() => this.applyFolder(folder, !!folder))
     return { ok, folder: this.catalog.state().folder, state: this.currentState() }
   }
   async liveSource(params: Record<string, unknown>, fit: "cover" | "contain"): Promise<LiveSource> {
@@ -287,39 +356,12 @@ class Helper {
     const address = this.apiServer.address()
     check(address && typeof address !== "string", "media.unavailable")
     this.apiPort = address.port
-    this.listenStdin()
+    process.stdin.resume()
+    process.stdin.once("end", this.shutdown)
     process.on("SIGTERM", this.shutdown)
     process.on("SIGINT", this.shutdown)
     send({ event: "ready", apiPort: this.apiPort, apiToken: this.apiToken })
-  }
-  listenStdin(): void {
-    let inFlight = 0
-    let closed = false
-    const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })
-    rl.on("line", (line) => {
-      let request: RpcRequest
-      try {
-        request = parseRequest(line.trim())
-      } catch {
-        return
-      }
-      inFlight += 1
-      void this.handleRequest(request).then(
-        (result) => { send({ id: request.id, ok: true, result }) },
-        (error: unknown) => { send({ id: request.id, ok: false, error: errorMessage(error) }) },
-      ).finally(() => {
-        inFlight -= 1
-        if (closed && inFlight === 0) {
-          this.shutdown()
-        }
-      })
-    })
-    rl.on("close", () => {
-      closed = true
-      if (inFlight === 0) {
-        this.shutdown()
-      }
-    })
+    void this.enqueue(() => this.applyFolder(process.argv[2]?.trim() || undefined, false))
   }
 }
 void new Helper().start().catch((error: unknown) => {
